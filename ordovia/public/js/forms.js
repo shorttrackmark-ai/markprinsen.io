@@ -239,7 +239,7 @@
       <div class="page-head">
         <div><a href="#/admin/forms" class="crumb">← Forms</a>${FB.org.kind(form.is_class ? 'class' : 'form')} <input class="title-input" id="fName" value="${esc(form.name)}" aria-label="Form name"></div>
         <div class="actions"><span class="muted small">SQL view <code>form_${esc(form.slug)}</code></span>
-          ${FB.org.status(form.status)}<button class="btn ghost" id="fArchive">${form.status === 'archived' ? 'Restore' : 'Archive'}</button><button class="btn danger ghost" id="fDel" ${form.status === 'archived' ? '' : 'hidden'}>Delete…</button><a class="btn" href="#/data/${form.id}">Data</a><button class="btn" id="fHist">Version <span id="fVer">${form.version || 1}</span> · History</button><input id="fNote" class="note-input" maxlength="300" placeholder="What changed? (optional)" aria-label="What changed?"><button class="btn primary" id="fSave">Save</button></div>
+          ${FB.org.status(form.status)}<button class="btn ghost" id="fArchive">${form.status === 'archived' ? 'Restore' : 'Archive'}</button><button class="btn danger ghost" id="fDel" ${FB.isAdmin() && form.status === 'archived' ? '' : 'hidden'}>Delete…</button><a class="btn" href="#/data/${form.id}">Data</a><button class="btn" id="fHist">Version <span id="fVer">${form.version || 1}</span> · History</button><input id="fNote" class="note-input" maxlength="300" placeholder="What changed? (optional)" aria-label="What changed?"><button class="btn primary" id="fSave">Save</button></div>
       </div>
       <input class="desc-input" id="fDesc" placeholder="Description (optional)" value="${esc(form.description || '')}">
       <div id="fOrg"></div>

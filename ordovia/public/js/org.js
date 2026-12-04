@@ -97,8 +97,8 @@
   Org.bar = (host, obj, opts, touch) => {
     opts = opts || {};
     host.innerHTML = `<div class="org-bar">
-      <label>Area<select data-o="area_id"><option value="">– none –</option>${areas().map(a => `<option value="${a.id}" ${Number(obj.area_id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
-      <label>Owner<select data-o="owner_id"><option value="">– nobody –</option>${people().map(p => `<option value="${p.id}" ${Number(obj.owner_id) === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <label>Area<select data-o="area_id" ${FB.isAdmin() ? '' : 'disabled'}><option value="">– none –</option>${areas().map(a => `<option value="${a.id}" ${Number(obj.area_id) === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+      <label title="The owner, and the owner of the department, may change this too">Owner<select data-o="owner_id" ${FB.isAdmin() ? '' : 'disabled'}><option value="">– nobody –</option>${people().map(p => `<option value="${p.id}" ${Number(obj.owner_id) === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
       <label>Status<select data-o="status">${['draft', 'active', 'archived'].map(s => `<option ${obj.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
       ${opts.review ? `<label>Review every<span class="inline-unit"><input type="number" min="0" max="60" data-o="review_months" value="${Number(obj.review_months ?? 12)}"> months</span></label>` : ''}</div>`;
     $$('[data-o]', host).forEach(i => i.onchange = () => {
@@ -128,7 +128,7 @@
     }
     const form = flow.form_id ? FB.forms.subset(FB.state.meta.forms.find(f => f.id === Number(flow.form_id)), flow.start_fields) : null;
     if (!form) {   // no request form: starting makes a case and gives you the first step, so ask first (no empty cases by accident)
-      const m = modal(flow.name, `<p>${esc(flow.description || '')}</p><p class="muted">Starting creates a new case and takes you to the first step.</p><div class="form-actions"><button type="button" class="btn ghost" id="stNo">Cancel</button><button type="button" class="btn primary" id="stYes">Start</button></div>`);
+      const m = modal(flow.name, `<p>${esc(flow.description || '')}</p><p class="muted">You go straight to the first step.</p><div class="form-actions"><button type="button" class="btn ghost" id="stNo">Cancel</button><button type="button" class="btn primary" id="stYes">Start</button></div>`);
       $('#stNo', m.root).onclick = m.close;
       $('#stYes', m.root).onclick = () => { m.close(); startFlow(flow.id, btn, subject); };
       return;
@@ -178,7 +178,7 @@
       a = a || { name: '', description: '', color: '#4f46e5', owner_id: null };
       const m = modal(a.id ? 'Edit area' : 'New area', `<form id="arf"><label>Name<input name="name" required value="${esc(a.name)}" placeholder="e.g. Finance"></label>
         <label>Description<input name="description" value="${esc(a.description || '')}" placeholder="What does this department or domain offer the company?"></label>
-        <div class="row2"><label>Owner<select name="owner_id"><option value="">– nobody –</option>${people().map(p => `<option value="${p.id}" ${Number(a.owner_id) === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+        <p class="hint">The owner of a department may change all its processes and forms, without being an administrator.</p><div class="row2"><label>Owner<select name="owner_id"><option value="">– nobody –</option>${people().map(p => `<option value="${p.id}" ${Number(a.owner_id) === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         <label>Colour<input type="color" name="color" value="${esc(a.color || '#4f46e5')}"></label></div>
         <div class="form-actions">${a.id ? '<button type="button" class="btn danger ghost" id="arDel">Delete</button>' : ''}<button class="btn primary">Save</button></div></form>`);
       const f = $('#arf', m.root);

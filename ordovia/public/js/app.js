@@ -250,7 +250,7 @@
     main.innerHTML = `<div class="page handbook"><div class="page-head"><div><a class="crumb" href="#/processes">← Processes</a><h1>${FB.org.kind('process')} ${esc(h.name)}</h1>
       <p class="muted">${h.area ? `<a href="#/area/${h.area_id}">${esc(h.area)}</a> · ` : ''}Version ${h.version} · last changed ${esc(fmtDate(h.updated_at))}${h.stats && h.stats.runs ? ` · ${h.stats.runs} runs, avg. ${h.stats.avg_hours ?? '–'} h` : ''} ${FB.org.status(h.status)}</p>
       ${h.reviewDue ? `<p class="small ${h.overdue ? 'warn-text' : 'muted'}">${h.overdue ? '⚠ Review was due' : 'Next review'} ${esc(h.reviewDue)}${h.reviewedAt ? ` · last reviewed ${esc(fmtDate(h.reviewedAt).slice(0, 10))}` : ''}</p>` : ''}</div>
-      <div class="actions">${h.canReview ? '<button class="btn" id="hbReview">Mark as reviewed</button>' : ''}${h.canReview ? `<a class="btn" href="#/handbook/${h.id}/insight">Performance</a>` : ''}<button class="btn" data-print>Print</button>${FB.isAdmin() ? `<a class="btn" href="#/admin/flows/${h.id}">Edit flow</a>` : ''}</div></div>
+      <div class="actions">${h.canEdit ? `<a class="btn primary" href="#/admin/flows/${h.id}">Edit this process</a>` : ''}${h.canReview ? '<button class="btn" id="hbReview">Mark as reviewed</button>' : ''}${h.canReview ? `<a class="btn" href="#/handbook/${h.id}/insight">Performance</a>` : ''}<button class="btn" data-print>Print</button>${FB.isAdmin() ? `<a class="btn" href="#/admin/flows/${h.id}">Edit flow</a>` : ''}</div></div>
       <div class="doc-grid">
         <div class="card"><h4>Purpose</h4><p>${richText(h.doc.purpose || h.description || '–')}</p></div>
         <div class="card"><h4>Owner</h4><p>${esc(h.owner || h.doc.owner || '–')}</p><h4>Scope</h4><p>${esc(h.doc.scope || '–')}</p></div>
@@ -320,7 +320,7 @@
     main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><a class="crumb" href="#/data">← Data</a><h1>${FB.org.kind('form')} ${esc(form.name)} <span class="count" id="dCount"></span></h1>
       <p class="kind-strip instance">The rows below are <b>filled-in forms</b>: what people really entered with the form <b>${esc(form.name)}</b>.</p><p class="muted small">${res.scope === 'all' ? 'All records' : 'Only your own records'} · SQL view <code>form_${esc(form.slug)}</code></p></div>
       <div class="actions"><input type="search" id="dSearch" placeholder="Search…"><button class="btn" id="dCsv">Export CSV</button>
-      ${FB.isAdmin() ? `<a class="btn" href="#/admin/forms/${form.id}">Edit form</a>` : ''}${res.canAdd ? '<button class="btn primary" id="dNew">+ New record</button>' : ''}</div></div>
+      ${(FB.isAdmin() || formById(form.id)?.canEdit) ? `<a class="btn" href="#/admin/forms/${form.id}">Edit form</a>` : ''}${res.canAdd ? '<button class="btn primary" id="dNew">+ New record</button>' : ''}</div></div>
       <div id="dTable"></div></div>`;
     const filtered = () => q ? { columns: res.columns, values: res.values.filter(r => r.some(v => String(v ?? '').toLowerCase().includes(q.toLowerCase()))) } : res;
     function draw() {
@@ -381,11 +381,11 @@
     draw();
     $('#nf', main).onclick = () => FB.org.newItem('New form', { placeholder: 'e.g. Expense details', area_id: st.area && st.area !== 'none' ? Number(st.area) : null }, async ({ name, area_id }) => { const r = await api.post('/admin/forms', { name, area_id }); await FB.loadMeta(); FB.go('#/admin/forms/' + r.id); });
   }, { admin: true });
-  FB.route('/admin/forms/:id', (main, { id }) => FB.forms.builder(main, Number(id)), { admin: true });
+  FB.route('/admin/forms/:id', (main, { id }) => FB.forms.builder(main, Number(id)));   // administrators and the owners (the server decides)
 
   // ---------------- admin: flows ----------------
   // (the list of processes is the Processes page, see processes.js)
-  FB.route('/admin/flows/:id', (main, { id }) => FB.flows.designer(main, Number(id)), { admin: true });
+  FB.route('/admin/flows/:id', (main, { id }) => FB.flows.designer(main, Number(id)));
 
   // ---------------- admin: people ----------------
   FB.route('/admin/people', async (main) => {

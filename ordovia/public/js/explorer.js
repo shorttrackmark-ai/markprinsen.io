@@ -83,10 +83,11 @@
       const here = searching ? o.items.filter(o.visible) : o.items.filter(i => o.visible(i) && (i.folder_id || null) === (sel || null));
       const subs = searching ? [] : kids(sel);
       const hasFolders = folders.length > 0;
-      host.innerHTML = `<div class="explorer"><aside class="tree" aria-label="Folders"><div class="tree-head"><span>Folders</span></div>
+      const plain = !admin && !hasFolders;   // somebody who only reads, and nothing is in folders: just the list, no folder furniture
+      host.innerHTML = `<div class="explorer ${plain ? 'plain' : ''}">${plain ? '' : `<aside class="tree" aria-label="Folders"><div class="tree-head"><span>Folders</span></div>
           <ul class="tree-list"><li><div class="tree-node ${!sel ? 'on' : ''}" data-folder="" data-drop=""><span class="tree-ico">⌂</span><span class="tree-name">${esc(o.root || 'All')}</span><span class="tree-n">${unfiled() || ''}</span></div></li>${treeHtml(null, 0)}</ul>
-          ${admin && !hasFolders && o.items.length ? '<div class="tree-hint"><p class="small muted">Put things in folders, as deep as you like.</p><button type="button" class="btn small" data-act="fromareas">A folder for each department</button></div>' : ''}</aside>
-        <section class="exp-main">${searching ? `<p class="muted small">Results from all folders${here.length ? ' · ' + here.length : ''}</p>` : crumbsHtml()}
+          ${admin && !hasFolders && o.items.length ? '<div class="tree-hint"><p class="small muted">Put things in folders, as deep as you like.</p><button type="button" class="btn small" data-act="fromareas">A folder for each department</button></div>' : ''}</aside>`}
+        <section class="exp-main">${searching ? `<p class="muted small">Results from all folders${here.length ? ' · ' + here.length : ''}</p>` : (hasFolders ? crumbsHtml() : '')}
           ${subs.length ? `<div class="folder-cards">${subs.map(f => `<div class="folder-card" data-folder="${f.id}" data-drop="${f.id}" ${admin ? `draggable="true" data-fdrag="${f.id}"` : ''}><span class="tree-ico">▣</span><b>${esc(f.name)}</b><span class="muted small">${count(f.id)} ${esc(o.noun || 'items')}</span></div>`).join('')}</div>` : ''}
           <div id="expItems"></div></section></div>`;
       const path = (it) => (it.folder_id ? pathOf(it.folder_id).map(f => f.name).join(' / ') : '');

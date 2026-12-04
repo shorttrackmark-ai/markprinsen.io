@@ -359,7 +359,7 @@
       const n = g.nodes.find(x => x.id === sel.id); if (!n) { sel = null; drawProps(); return; }
       const a = n.assignee || { type: 'initiator' };
       const formSel = (label) => `<label>${label}<select data-n="formId"><option value="">— choose form —</option>${forms.filter(f => f.status !== 'archived').map(f => `<option value="${f.id}" ${Number(n.formId) === f.id ? 'selected' : ''}>${esc(f.name)}${f.status === 'draft' ? ' (draft)' : ''}</option>`).join('')}</select></label>
-        <div class="form-links">${n.formId ? '<button type="button" class="btn small" id="editForm">Edit this form</button>' : ''}<button type="button" class="btn small ghost" id="newForm">+ New form for this step</button></div>`;
+        <div class="form-links">${n.formId ? '<button type="button" class="btn small" id="editForm">Edit this form</button>' : ''}<button type="button" class="btn small ghost" id="newForm" ${FB.isAdmin() ? '' : 'hidden'}>+ New form for this step</button></div>`;
       const target = n.formId ? forms.find(f => f.id === Number(n.formId)) : null;
       /** Which fields of the form this step asks, and who may see what it collects. */
       const stepInputHtml = () => {

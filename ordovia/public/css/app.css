@@ -851,3 +851,4 @@ p.kind-strip { display: block; }
 .cond-formula code { word-break: break-word; }
 .node-route { font-size: 11px; fill: var(--muted); cursor: pointer; } .node-route[data-edge]:hover { fill: var(--primary); text-decoration: underline; }
 .crumb-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 2px; } .crumb-row .kind { margin: 0; }
+.explorer.plain { display: block; }

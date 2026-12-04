@@ -38,7 +38,7 @@
         <td>${f.area_id ? Org.chip(f.area_id) : '<span class="muted">–</span>'}</td><td>${Org.cell.person(f)}</td>
         ${admin ? `<td class="num">${f.steps}</td><td class="num">${f.running ? `<a href="#/cases?flow=${f.id}">${f.running}</a>` : '<span class="muted">0</span>'}</td>
           <td>${f.issues ? `<span class="warn-text">${f.issues} issue${f.issues === 1 ? '' : 's'}</span>` : '<span class="ok-text">ready</span>'}${f.overdue ? ' · <span class="warn-text">review due</span>' : ''}</td>` : ''}
-        <td class="actions-cell">${go ? `<button class="btn small primary" data-start="${f.id}">Start</button> ` : ''}${admin ? `<a class="btn small" href="#/admin/flows/${f.id}">Edit</a> <button class="btn small ghost" data-move="${f.id}">Move…</button>` : ''}</td></tr>`;
+        <td class="actions-cell">${go ? `<button class="btn small primary" data-start="${f.id}">Start</button> ` : ''}${f.canEdit ? `<a class="btn small" href="#/admin/flows/${f.id}">Edit</a> ` : ''}${admin ? `<button class="btn small ghost" data-move="${f.id}">Move…</button>` : ''}</td></tr>`;
     };
     const text = (f) => [f.name, f.description, f.doc && f.doc.purpose, f.owner].join(' ');
     let ex = null;
@@ -65,7 +65,7 @@
     const rows = flowId ? rows0.filter(r => r.flow_id === flowId) : rows0;
     const flowName = flowId && rows0.find(r => r.flow_id === flowId) ? rows0.find(r => r.flow_id === flowId).flow : '';
     const base = '#/cases' + (flowId ? '?flow=' + flowId + '&' : '?');
-    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>${Org.kind('case')} Cases</h1><p class="muted">The <b>process</b> is the design; every time someone starts it, a <b>case</b> is created. Here you can follow each one.${flowName ? ` <b>${esc(flowName)}</b> <a href="#/cases">show all</a>` : ''}</p></div>
+    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>${Org.kind('case')} Cases</h1><p class="muted">A process is the design; every time someone starts it, a case is created. Here you can follow each one.${flowName ? ` <b>${esc(flowName)}</b> <a href="#/cases">show all</a>` : ''}</p></div>
       <div class="seg">${['', 'running', 'done', 'stuck'].map(s => `<button class="${s === status ? 'on' : ''}" data-s="${s}">${s || 'all'}</button>`).join('')}</div></div>
       ${tabs('cases')}<div class="filters"><input type="search" id="csQ" placeholder="Search cases…"></div><div id="csList"></div></div>`;
     const dur = (h) => (h == null ? '–' : h < 1 ? '< 1 h' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' days');

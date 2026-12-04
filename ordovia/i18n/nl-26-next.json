@@ -1,0 +1,15 @@
+{
+ "After this the process is finished: {}.": "Hierna is het proces klaar: {}.",
+ "Next: “{}” – {}.": "Hierna: “{}” – {}.",
+ "The process continues depending on what you fill in.": "Het proces gaat verder afhankelijk van wat je invult.",
+ "The process continues depending on the outcome.": "Het proces gaat verder afhankelijk van de uitkomst.",
+ "version": "versie",
+ "The owner, and the owner of the department, may change this too": "De eigenaar en de eigenaar van de afdeling mogen dit ook wijzigen",
+ "Any step can branch": "Elke stap kan vertakken",
+ ": in its panel, add routes with a rule; the first rule that is true wins, otherwise the “Otherwise” route.": ": voeg in het paneel routes met een regel toe; de eerste regel die klopt wint, anders de “Anders”-route.",
+ "· Version {} · last changed {}": "· Versie {} · laatst gewijzigd {}",
+ "Next review {}": "Volgende beoordeling {}",
+ "{} → {} · otherwise → {}": "{} → {} · anders → {}",
+ "A process is the design; every time someone starts it, a case is created. Here you can follow each one.": "Een proces is het ontwerp; elke keer dat iemand het start, ontstaat een zaak. Hier kun je ze allemaal volgen.",
+ "The owner of a department may change all its processes and forms, without being an administrator.": "De eigenaar van een afdeling mag alle processen en formulieren ervan wijzigen, zonder beheerder te zijn."
+}

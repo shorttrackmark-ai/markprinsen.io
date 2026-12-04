@@ -73,6 +73,15 @@ class Ctx {
   async body() { if (this._body === undefined) { try { this._body = await this.req.json(); } catch { throw new HttpError(400, 'Invalid JSON body'); } } return this._body; }
   /** What the audit log should say about this change (name of the thing, and a short detail). */
   note(name, detail) { this.noteInfo = { name, detail }; }
+  /** Local editing: an administrator, the owner of the process / form, or the owner of its department may change it (not create, delete or hand it over). */
+  async canEditItem(kind, id) {
+    if (!this.user) return false; if (this.user.is_admin) return true;
+    const row = await first(this.db, `SELECT owner_id, area_id FROM ${kind === 'flow' ? 'flows' : 'forms'} WHERE id = ?`, Number(id));
+    if (!row) return false;
+    if (row.owner_id && row.owner_id === this.user.id) return true;
+    return !!(row.area_id && await first(this.db, 'SELECT 1 FROM areas WHERE id = ? AND owner_id = ?', row.area_id, this.user.id));
+  }
+  async requireEditor(kind, id) { if (!(await this.canEditItem(kind, id))) throw new HttpError(403, 'Only an administrator, the owner of this ' + (kind === 'flow' ? 'process' : 'form') + ' or the owner of its department can change it'); }
   requireAdmin() { if (!this.user || !this.user.is_admin) throw new HttpError(403, 'Administrators only'); }
 }
 
@@ -106,8 +115,8 @@ export default {
         if (!r.opts.public && !c.user) throw new HttpError(401, 'Please sign in');
         if (c.user && c.tenantId && req.method !== 'GET' && !r.opts.allowReadOnly) await assertWritable(c);
         if (!c.db && !r.opts.noCompany) throw new HttpError(r.opts.public ? 404 : 401, r.opts.public ? 'This form does not exist' : 'Please sign in');
-        if (r.opts.admin) c.requireAdmin();
         const params = {}; r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
+        if (r.opts.admin) { if (r.opts.edits) await c.requireEditor(r.opts.edits, params.id); else c.requireAdmin(); }
         const out = await r.handler(c, params);
         if (r.opts.admin && req.method !== 'GET') await writeAudit(c, r, params, out);
         const res = out instanceof Response ? out : reply(out ?? { ok: true });
@@ -551,6 +560,7 @@ route('GET', '/api/meta', async (c) => {
   // what each form is for: an object class, a register (data worth browsing), or a form that only exists as a step of a process
   const stepForms = new Set(), recordTargets = new Set();
   for (const fl of await all(c.db, "SELECT graph FROM flows WHERE status != 'archived'")) for (const n of parse(fl.graph, { nodes: [] }).nodes) { if (!n.formId) continue; if (n.type === 'record') recordTargets.add(Number(n.formId)); else if (n.type === 'task' || n.type === 'start') stepForms.add(Number(n.formId)); }
+  const mayEditForm = await editRights(c);
   const kindOf = (f) => (f.is_class ? 'object' : stepForms.has(f.id) && !recordTargets.has(f.id) ? 'step' : 'register');
   return {
     user: c.user,
@@ -560,7 +570,7 @@ route('GET', '/api/meta', async (c) => {
     areas: await all(c.db, 'SELECT id, name, description, color, owner_id FROM areas ORDER BY name'),
     documents: await all(c.db, "SELECT id, name, kind, area_id, status FROM documents WHERE status != 'archived' ORDER BY name"),
     personFields: await personFields(c),
-    forms: forms.filter(f => f.status !== 'archived' || c.user.is_admin).map(f => ({ id: f.id, name: f.name, slug: f.slug, description: f.description, fields: f.fields, retired: f.retired, version: f.version, folder_id: f.folder_id || null, records: recordCounts[f.id] || 0, checks: f.checks, area_id: f.area_id, status: f.status, is_class: !!f.is_class, kind: kindOf(f), canView: canViewForm(c.user, D, f), canAdd: f.status === 'archived' ? false : canAddForm(c.user, D, f) })),
+    forms: forms.filter(f => f.status !== 'archived' || c.user.is_admin).map(f => ({ canEdit: mayEditForm(f), id: f.id, name: f.name, slug: f.slug, description: f.description, fields: f.fields, retired: f.retired, version: f.version, folder_id: f.folder_id || null, records: recordCounts[f.id] || 0, checks: f.checks, area_id: f.area_id, status: f.status, is_class: !!f.is_class, kind: kindOf(f), canView: canViewForm(c.user, D, f), canAdd: f.status === 'archived' ? false : canAddForm(c.user, D, f) })),
     openTasks: (await openTasksFor(c, c.user.id)).length,
   };
 });
@@ -924,16 +934,24 @@ route('PUT', '/api/records/:id', async (c, { id }) => {
 
 route('DELETE', '/api/records/:id', async (c, { id }) => { await c.db.batch([c.db.prepare('DELETE FROM submissions WHERE id = ?').bind(Number(id)), c.db.prepare("DELETE FROM links WHERE (a_type = 'object' AND a_id = ?1) OR (b_type = 'object' AND b_id = ?1)").bind(Number(id))]); }, { admin: true });
 
+/** Which items (processes / forms) this person may change: their own and those of the departments they own. Administrators: all. */
+async function editRights(c) {
+  if (c.user.is_admin) return () => true;
+  const mine = new Set((await all(c.db, 'SELECT id FROM areas WHERE owner_id = ?', c.user.id)).map(r => r.id));
+  return (row) => !!(row && ((row.owner_id && row.owner_id === c.user.id) || (row.area_id && mine.has(row.area_id))));
+}
 // ---------------------------------------------------------------- handbook (process documentation)
 route('GET', '/api/handbook', async (c) => {
+  const mayEdit = await editRights(c);
   const rows = await all(c.db, `SELECT f.id, f.name, f.description, f.doc, f.version, f.updated_at, f.graph, f.area_id, f.status, f.owner_id, f.review_months, f.reviewed_at, f.folder_id, p.name AS owner_name
-    FROM flows f LEFT JOIN persons p ON p.id = f.owner_id WHERE f.status = 'active' OR (? = 1 AND f.status != 'archived') ORDER BY f.name`, c.user.is_admin ? 1 : 0);
-  return rows.map(f => { const g = parse(f.graph, { nodes: [] }), due = reviewDueAt(f); return { id: f.id, name: f.name, description: f.description, doc: parse(f.doc, {}), version: f.version, updated_at: f.updated_at,
-    area_id: f.area_id, folder_id: f.folder_id || null, status: f.status, owner: f.owner_name || '', reviewDue: due, overdue: !!(due && due < now().slice(0, 10)), steps: g.nodes.filter(n => n.type === 'task').length }; });
+    FROM flows f LEFT JOIN persons p ON p.id = f.owner_id WHERE f.status != 'archived' ORDER BY f.name`);
+  return rows.filter(f => f.status === 'active' || mayEdit(f)).map(f => { const g = parse(f.graph, { nodes: [] }), due = reviewDueAt(f); return { id: f.id, name: f.name, description: f.description, doc: parse(f.doc, {}), version: f.version, updated_at: f.updated_at,
+    area_id: f.area_id, folder_id: f.folder_id || null, status: f.status, canEdit: mayEdit(f), owner: f.owner_name || '', reviewDue: due, overdue: !!(due && due < now().slice(0, 10)), steps: g.nodes.filter(n => n.type === 'task').length }; });
 });
 route('GET', '/api/handbook/:id', async (c, { id }) => {
   const f = await first(c.db, 'SELECT f.*, p.name AS owner_name, a.name AS area_name FROM flows f LEFT JOIN persons p ON p.id = f.owner_id LEFT JOIN areas a ON a.id = f.area_id WHERE f.id = ?', Number(id));
-  if (!f || (f.status !== 'active' && !c.user.is_admin)) throw new HttpError(404, 'Process not found');
+  const mayEdit = await editRights(c);
+  if (!f || (f.status !== 'active' && !mayEdit(f))) throw new HttpError(404, 'Process not found');
   const D = await c.dir(), forms = await c.formsMap();
   const graph = parse(f.graph, { nodes: [], edges: [] });
   const stats = await first(c.db, "SELECT count(*) AS runs, sum(status = 'running') AS running, round(avg(hours), 1) AS avg_hours FROM v_instances WHERE flow = ?", f.name);
@@ -950,7 +968,7 @@ route('GET', '/api/handbook/:id', async (c, { id }) => {
   steps.forEach(x => { x.documents = x.docIds.map(i => docMap.get(i) && { ...docMap.get(i), section: String(x.docSections[i] || '') }).filter(Boolean); });
   return { id: f.id, name: f.name, description: f.description, doc: parse(f.doc, {}), version: f.version, updated_at: f.updated_at, graph, steps, stats,
     status: f.status, area_id: f.area_id, area: f.area_name || '', owner_id: f.owner_id, owner: f.owner_name || '', reviewMonths: f.review_months, reviewedAt: f.reviewed_at, reviewDue: due, overdue: !!(due && due < now().slice(0, 10)),
-    canReview: !!(c.user.is_admin || (f.owner_id && f.owner_id === c.user.id)),
+    canReview: !!(c.user.is_admin || (f.owner_id && f.owner_id === c.user.id)), canEdit: mayEdit(f),
     revisions: (await all(c.db, 'SELECT v.version, v.saved_at, v.note, v.changes, p.name AS who FROM flow_versions v LEFT JOIN persons p ON p.id = v.saved_by WHERE v.flow_id = ? ORDER BY v.id DESC LIMIT 15', f.id)).map(r => ({ version: r.version, saved_at: r.saved_at, who: r.who || '', note: r.note || '', changes: parse(r.changes, []) })) };
 });
 // "I have read this process and it is still right": restarts the review clock (admin or the process owner)
@@ -1017,7 +1035,7 @@ route('GET', '/api/admin/forms/:id', async (c, { id }) => {
   const usedByForms = forms.filter(x => x.id !== f.id && x.fields.some(fd => fd.type === 'record' && Number(fd.recordForm) === f.id)).map(x => ({ id: x.id, name: x.name }));
   const usedInDash = (await all(c.db, 'SELECT id, name, widgets FROM dashboards')).filter(d => String(d.widgets).includes('form_' + f.slug)).map(d => ({ id: d.id, name: d.name }));
   return { form: f, others: forms.filter(x => x.id !== f.id).map(x => ({ id: x.id, name: x.name, fields: x.fields })), usedIn, usedByForms, usedInDash };
-}, { admin: true });
+}, { admin: true, edits: 'form' });
 route('POST', '/api/admin/forms', async (c) => {
   const b = await c.body();
   const name = String(b.name || '').trim().slice(0, 120);
@@ -1066,6 +1084,7 @@ async function formImpact(c, oldForm, newForm) {
 route('PUT', '/api/admin/forms/:id', async (c, { id }) => {
   const old = await c.form(id);
   const b = await c.body();
+  if (!c.user.is_admin) { delete b.owner_id; delete b.area_id; delete b.is_class; }
   const form = { ...old, name: String(b.name || old.name).slice(0, 120), description: String(b.description || ''), fields: Array.isArray(b.fields) ? b.fields : [], checks: Array.isArray(b.checks) ? b.checks : [], access: b.access && typeof b.access === 'object' ? b.access : old.access,
     area_id: b.area_id === undefined ? old.area_id : await areaOf(c, b.area_id), status: cleanStatus(b.status, old.status), owner_id: b.owner_id === undefined ? old.owner_id : await personOf(c, b.owner_id),
     is_class: b.is_class === undefined ? old.is_class : (b.is_class ? 1 : 0) };
@@ -1077,7 +1096,7 @@ route('PUT', '/api/admin/forms/:id', async (c, { id }) => {
   if (problems.length) throw new HttpError(400, problems[0], { problems });
   if (form.status === 'active' && old.status !== 'active' && !form.area_id) throw new HttpError(409, NEEDS_HOME);
   return saveForm(c, old, form, String(b.note || '').slice(0, 300));
-}, { admin: true });
+}, { admin: true, edits: 'form' });
 /** Store a changed form: guard the data, check the processes, make a new version, keep the removed fields known. */
 async function saveForm(c, old, form, note) {
   const d = diffForm(old, form);
@@ -1109,14 +1128,14 @@ route('GET', '/api/admin/forms/:id/versions', async (c, { id }) => {
   const counts = Object.fromEntries((await all(c.db, 'SELECT form_version AS v, COUNT(*) AS n FROM submissions WHERE form_id = ? GROUP BY form_version', f.id)).map(r => [r.v ?? 0, r.n]));
   const running = Object.fromEntries((await all(c.db, "SELECT json_extract(forms, '$.' || ?) AS v, COUNT(*) AS n FROM instances WHERE status = 'running' AND json_extract(forms, '$.' || ?) IS NOT NULL GROUP BY 1", String(f.id), String(f.id))).map(r => [r.v, r.n]));
   return { current: f.version, versions: rows.map(r => ({ version: r.version, name: r.name, saved_at: r.saved_at, who: r.who, note: r.note || '', changes: parse(r.changes, []), fields: parse(r.fields, []).filter(x => x.type !== 'heading').length, records: counts[r.version] || 0, runningCases: running[r.version] || 0 })) };
-}, { admin: true });
+}, { admin: true, edits: 'form' });
 route('POST', '/api/admin/forms/:id/restore', async (c, { id }) => {
   const old = await c.form(id), v = Number((await c.body()).version);
   const row = await first(c.db, 'SELECT * FROM form_versions WHERE form_id = ? AND version = ?', old.id, v);
   if (!row) throw new HttpError(404, 'Version not found');
   const form = { ...old, name: row.name, fields: parse(row.fields, []), checks: parse(row.checks, []) };
   return saveForm(c, old, form, 'Restored version ' + v);
-}, { admin: true });
+}, { admin: true, edits: 'form' });
 route('DELETE', '/api/admin/forms/:id', async (c, { id }) => {
   const f = await c.form(id);
   if (f.status !== 'archived') throw new HttpError(409, 'Archive the form first: archived items can be deleted for good.');
@@ -1142,7 +1161,7 @@ route('GET', '/api/admin/flows/:id', async (c, { id }) => {
   if (!f) throw new HttpError(404, 'Flow not found');
   const allForms = await c.forms(), forms = allForms.filter(x => x.status !== 'archived').map(x => x.id);
   return { ...f, graph: parse(f.graph, { nodes: [], edges: [] }), doc: parse(f.doc, {}), issues: FB.logic.lintFlow(parse(f.graph, { nodes: [], edges: [] }), forms, allForms), reviewDue: reviewDueAt(f) };
-}, { admin: true });
+}, { admin: true, edits: 'flow' });
 route('POST', '/api/admin/flows', async (c) => {
   const b = await c.body();
   const graph = { nodes: [{ id: 'n1', type: 'start', name: 'Start', x: 80, y: 160 }, { id: 'n2', type: 'end', name: 'Done', x: 460, y: 160 }], edges: [{ id: 'e1', from: 'n1', to: 'n2' }] };
@@ -1155,6 +1174,7 @@ route('PUT', '/api/admin/flows/:id', async (c, { id }) => {
   const f = await first(c.db, 'SELECT * FROM flows WHERE id = ?', Number(id));
   if (!f) throw new HttpError(404, 'Flow not found');
   const b = await c.body();
+  if (!c.user.is_admin) { delete b.owner_id; delete b.area_id; }   // a local editor changes the content, not whose it is
   const graphObj = b.graph || { nodes: [], edges: [] };
   const st0 = startNode(graphObj);
   if (st0 && st0.publicEnabled && !/^(?:[a-f0-9]{12})?[a-f0-9]{24}$/.test(st0.publicToken || '')) st0.publicToken = (c.tenantId || '') + randomToken().slice(0, 24);   // (the public link: unguessable, made by the server)
@@ -1186,7 +1206,7 @@ route('PUT', '/api/admin/flows/:id', async (c, { id }) => {
   if (version !== f.version && changes.length) c.note(String(b.name || f.name), 'version ' + version + ': ' + changes.slice(0, 3).join('; '));
   if (status !== f.status) c.note(String(b.name || f.name), 'Status: ' + f.status + ' → ' + status);
   return { version, issues, status, note, graph: graphObj, changes };
-}, { admin: true });
+}, { admin: true, edits: 'flow' });
 route('DELETE', '/api/admin/flows/:id', async (c, { id }) => {
   const f = await first(c.db, 'SELECT id, name, status FROM flows WHERE id = ?', Number(id));
   if (!f) throw new HttpError(404, 'Flow not found');
@@ -1206,12 +1226,12 @@ async function snapshotFlow(c, f) {
 route('GET', '/api/admin/flows/:id/versions', async (c, { id }) => {
   const rows = await all(c.db, 'SELECT v.id, v.version, v.name, v.saved_at, v.note, v.changes, p.name AS who, v.graph FROM flow_versions v LEFT JOIN persons p ON p.id = v.saved_by WHERE v.flow_id = ? ORDER BY v.id DESC', Number(id));
   return rows.map(r => { const g = parse(r.graph, { nodes: [] }); return { id: r.id, version: r.version, name: r.name, saved_at: r.saved_at, who: r.who, note: r.note || '', changes: parse(r.changes, []), steps: g.nodes.length, tasks: g.nodes.filter(n => n.type === 'task').length }; });
-}, { admin: true });
+}, { admin: true, edits: 'flow' });
 route('GET', '/api/admin/flows/:id/versions/:vid', async (c, { id, vid }) => {
   const v = await first(c.db, 'SELECT * FROM flow_versions WHERE id = ? AND flow_id = ?', Number(vid), Number(id));
   if (!v) throw new HttpError(404, 'Version not found');
   return { id: v.id, version: v.version, name: v.name, saved_at: v.saved_at, graph: parse(v.graph, { nodes: [], edges: [] }), doc: parse(v.doc, {}) };
-}, { admin: true });
+}, { admin: true, edits: 'flow' });
 route('POST', '/api/admin/flows/:id/restore', async (c, { id }) => {
   const f = await first(c.db, 'SELECT * FROM flows WHERE id = ?', Number(id));
   const v = await first(c.db, 'SELECT * FROM flow_versions WHERE id = ? AND flow_id = ?', Number((await c.body()).versionId), Number(id));
@@ -1222,7 +1242,7 @@ route('POST', '/api/admin/flows/:id/restore', async (c, { id }) => {
   await snapshotFlow(c, { id: f.id, name: f.name, graph: v.graph, doc: v.doc || '{}', version, note: 'Restored version ' + v.version, changes: diffFlow(parse(f.graph, { nodes: [], edges: [] }), parse(v.graph, { nodes: [], edges: [] }), (fid) => (allF.find(x => x.id === Number(fid)) || {}).name || '') });
   c.note(f.name, 'Restored version ' + v.version + ' as version ' + version);
   return { version, status };
-}, { admin: true });
+}, { admin: true, edits: 'flow' });
 
 // ---------------------------------------------------------------- admin: people & tags
 route('GET', '/api/admin/people', async (c) => {
@@ -2022,7 +2042,7 @@ route('POST', '/api/admin/flows/:id/test', async (c, { id }) => {
   }
   return { ok: true, stage: open ? 'open' : proc.status, status: proc.status, outcome: proc.vars.outcome || null, open: openOut, entries: seen, hiddenSteps: hidden, log, issues, vars: c.user.is_admin ? proc.vars : {},
     viewer: { id: viewer.id, name: viewer.name }, initiator: { id: initiatorId, name: initiator.name }, people: [...D.persons.values()].filter(p => p.active).map(p => ({ id: p.id, name: p.name })) };
-}, { admin: true });
+}, { admin: true, edits: 'flow' });
 
 /** The documents linked to a step; `sections` ({docId: "chapter 4.2"}) says which part of each one matters at that step. */
 async function docsByIds(c, ids, sections) {

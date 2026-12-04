@@ -56,10 +56,5 @@
  "The rows below are": "De rijen hieronder zijn",
  ": what people really entered with the form": ": wat mensen echt hebben ingevuld met het formulier",
  "This is a class": "Dit is een soort",
- "(machine, vehicle, supplier…): a kind of thing you keep track of. Every filled-in form becomes an object with its own page, and processes can work on it.": "(machine, voertuig, leverancier…): een soort ding dat je bijhoudt. Elk ingevuld formulier wordt een exemplaar met een eigen pagina, en processen kunnen er mee werken.",
- "process": "proces",
- "is the design; every time someone starts it, a": "is het ontwerp; elke keer dat iemand het start, ontstaat een",
- "case": "zaak",
- "is created.": ".",
- "The": "Het"
+ "(machine, vehicle, supplier…): a kind of thing you keep track of. Every filled-in form becomes an object with its own page, and processes can work on it.": "(machine, voertuig, leverancier…): een soort ding dat je bijhoudt. Elk ingevuld formulier wordt een exemplaar met een eigen pagina, en processen kunnen er mee werken."
 }

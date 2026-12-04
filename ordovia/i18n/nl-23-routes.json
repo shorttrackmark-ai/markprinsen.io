@@ -19,7 +19,6 @@
  "Remove this route": "Deze route verwijderen",
  "Remove route": "Route verwijderen",
  "Add another step first": "Voeg eerst nog een stap toe",
- "Any step can branch: add a route with a rule. Ordovia checks the routes from top to bottom; the first one that fits is taken, and if none fits the case takes “Otherwise”.": "Elke stap kan vertakken: voeg een route met een regel toe. Ordovia controleert de routes van boven naar beneden; de eerste die past wordt genomen, en past er geen, dan neemt de zaak “Anders”.",
  "Always": "Altijd",
  "+ Choose where it goes next": "+ Kies waar het daarna heen gaat",
  "otherwise → {}": "anders → {}",
