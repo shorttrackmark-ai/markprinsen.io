@@ -146,7 +146,7 @@ export function makeDirectory(personRows, tagRows, ptRows) {
 }
 
 // ---------- forms ----------
-export const formRow = (f) => f && ({ ...f, fields: parse(f.fields, []), checks: parse(f.checks, []), access: parse(f.access, {}) });
+export const formRow = (f) => f && ({ ...f, fields: parse(f.fields, []), checks: parse(f.checks, []), access: parse(f.access, {}), retired: parse(f.retired, []), version: f.version || 1 });
 export async function loadForms(db) {
   return (await all(db, 'SELECT * FROM forms ORDER BY name')).map(formRow);
 }
@@ -160,6 +160,13 @@ export function formViewSQL(form) {
   const used = new Set(['id', 'created_at', 'updated_at', 'person_id', 'submitted_by', 'instance_id']);
   for (const f of form.fields) {
     if (f.type === 'heading' || !FB.logic.KEY_RE.test(f.key || '') || used.has(f.key)) continue;
+    used.add(f.key);
+    cols.push(`json_extract(s.data, '$.${f.key}') AS ${qi(f.key)}`);
+    if ((f.type === 'person' || f.type === 'record' || f.type === 'file') && !used.has(f.key + '_label')) { used.add(f.key + '_label'); cols.push(`json_extract(s.data, '$.${f.key}_label') AS ${qi(f.key + '_label')}`); }
+  }
+  // fields that were removed from the form stay in the view, so old records, dashboards and SQL keep working
+  for (const f of form.retired || []) {
+    if (!FB.logic.KEY_RE.test(f.key || '') || used.has(f.key)) continue;
     used.add(f.key);
     cols.push(`json_extract(s.data, '$.${f.key}') AS ${qi(f.key)}`);
     if ((f.type === 'person' || f.type === 'record' || f.type === 'file') && !used.has(f.key + '_label')) { used.add(f.key + '_label'); cols.push(`json_extract(s.data, '$.${f.key}_label') AS ${qi(f.key + '_label')}`); }

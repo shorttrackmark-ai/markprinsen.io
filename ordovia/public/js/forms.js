@@ -180,7 +180,7 @@
       if (v == null) return '';
       if (f.type === 'file') return `<dt>${esc(f.label)}</dt><dd><a href="/api/files/${esc(v)}" target="_blank" rel="noopener">${esc(data[f.key + '_label'] || 'File')}</a></dd>`;
       return `<dt>${esc(f.label)}</dt><dd>${FB.ui.fmtVal(v)}</dd>`;
-    }).join('')}</dl>`;
+    }).join('')}${(form.retired || []).filter(r => data[r.key] != null && data[r.key] !== '').map(r => `<dt>${esc(r.label || r.key)} <span class="muted small">(removed)</span></dt><dd>${FB.ui.fmtVal(data[r.key])}</dd>`).join('')}</dl>`;
   };
 
   // ---------------------------------------------------------------- builder
@@ -205,7 +205,7 @@
       <div class="page-head">
         <div><a href="#/admin/forms" class="crumb">← Forms</a><input class="title-input" id="fName" value="${esc(form.name)}" aria-label="Form name"></div>
         <div class="actions"><span class="muted small">SQL view <code>form_${esc(form.slug)}</code></span>
-          ${FB.org.status(form.status)}<button class="btn ghost" id="fArchive">${form.status === 'archived' ? 'Restore' : 'Archive'}</button><button class="btn danger ghost" id="fDel" ${form.status === 'archived' ? '' : 'hidden'}>Delete…</button><a class="btn" href="#/data/${form.id}">Data</a><button class="btn primary" id="fSave">Save</button></div>
+          ${FB.org.status(form.status)}<button class="btn ghost" id="fArchive">${form.status === 'archived' ? 'Restore' : 'Archive'}</button><button class="btn danger ghost" id="fDel" ${form.status === 'archived' ? '' : 'hidden'}>Delete…</button><a class="btn" href="#/data/${form.id}">Data</a><button class="btn" id="fHist">Version <span id="fVer">${form.version || 1}</span> · History</button><input id="fNote" class="note-input" maxlength="300" placeholder="What changed? (optional)" aria-label="What changed?"><button class="btn primary" id="fSave">Save</button></div>
       </div>
       <input class="desc-input" id="fDesc" placeholder="Description (optional)" value="${esc(form.description || '')}">
       <div id="fOrg"></div>
@@ -218,7 +218,9 @@
     $('#fName').oninput = (e) => { form.name = e.target.value; touch(); };
     $('#fDesc').oninput = (e) => { form.description = e.target.value; touch(); };
     $('#fSave').onclick = save;
+    $('#fHist').onclick = history;
     FB.org.bar($('#fOrg'), form, {}, touch);
+    const savedKeys = new Set(form.fields.map(f => f.key));   // a key can not change once it has been saved: data and rules refer to it
     $('#fClass').onchange = (e) => { form.is_class = e.target.checked ? 1 : 0; touch(); };
     $('#fArchive').onclick = async () => {
       form.status = form.status === 'archived' ? 'active' : 'archived';
@@ -240,9 +242,34 @@
       const problems = FB.logic.lint(form);
       if (problems.length) { toast(problems[0], 'error'); return; }
       try {
-        await FB.api.put('/admin/forms/' + form.id, { name: form.name, description: form.description, fields: form.fields, checks: form.checks, access: form.access, area_id: form.area_id, owner_id: form.owner_id, status: form.status, is_class: form.is_class ? 1 : 0 });
-        dirty = false; $('#fSave').textContent = 'Save'; toast('Form saved', 'ok'); FB.loadMeta();
-      } catch (e) { toast(e.message, 'error'); }
+        const r = await FB.api.put('/admin/forms/' + form.id, { note: $('#fNote').value, name: form.name, description: form.description, fields: form.fields, checks: form.checks, access: form.access, area_id: form.area_id, owner_id: form.owner_id, status: form.status, is_class: form.is_class ? 1 : 0 });
+        dirty = false; $('#fSave').textContent = 'Save'; $('#fNote').value = ''; form.version = r.version; $('#fVer').textContent = r.version;
+        r.changes.forEach(x => { void x; });
+        form.fields.forEach(f => savedKeys.add(f.key));
+        toast(r.changes.length ? 'Saved as version ' + r.version : 'Form saved', 'ok'); FB.loadMeta();
+        if (r.impact && r.impact.length) showImpact('These processes have problems after this change', r.impact);
+      } catch (e) {
+        if (e.data && e.data.impact) showImpact('This change would break a process', e.data.impact, e.message);
+        else toast(e.message, 'error');
+      }
+    }
+    /** Which processes are affected, with a way to go and look. */
+    function showImpact(title, list, message) {
+      FB.ui.modal(title, `${message ? `<p>${esc(message)}</p>` : ''}<p class="muted small">Nothing was changed. Adjust the process first, or keep what the process needs in this form.</p>
+        <ul class="plain-list">${list.map(x => `<li><a href="#/admin/flows/${x.id}"><b>${esc(x.name)}</b></a>${x.status === 'active' ? '' : ' <span class="muted">(draft)</span>'}<ul>${x.issues.map(i => `<li class="small">${esc(i)}</li>`).join('')}</ul></li>`).join('')}</ul>`);
+    }
+    // ---- history: every version, what changed, and a way back ----
+    async function history() {
+      const d = await FB.api.get('/admin/forms/' + form.id + '/versions');
+      const m = FB.ui.modal('Version history', `<p class="muted small">Every change of this form is a version. A case that is running keeps the version it started with; new cases use the latest. Restoring brings an earlier version back as a new version.</p>
+        <div class="table-wrap"><table class="grid"><thead><tr><th>Version</th><th>Saved</th><th>By</th><th>What changed</th><th>Filled in</th><th>Running</th><th></th></tr></thead><tbody>${d.versions.map(v => `<tr><td>v${v.version}${v.version === d.current ? ' <span class="muted">(current)</span>' : ''}</td><td>${esc(FB.ui.fmtDate(v.saved_at))}</td><td>${esc(v.who || '–')}</td>
+          <td>${v.note ? `<b>${esc(v.note)}</b><br>` : ''}<span class="small">${v.changes.length ? v.changes.map(esc).join('<br>') : '<span class="muted">–</span>'}</span></td><td class="num">${v.records}</td><td class="num">${v.runningCases || '–'}</td>
+          <td>${v.version === d.current ? '' : `<button class="btn small" data-restore="${v.version}">Restore</button>`}</td></tr>`).join('')}</tbody></table></div>`, { wide: true });
+      $$('[data-restore]', m.root).forEach(b => b.onclick = async () => {
+        if (dirty && !confirm('You have unsaved changes; they will be lost. Restore anyway?')) return;
+        try { await FB.api.post('/admin/forms/' + form.id + '/restore', { version: Number(b.dataset.restore) }); dirty = false; m.close(); toast('Version restored', 'ok'); FB.render(); }
+        catch (e) { m.close(); if (e.data && e.data.impact) showImpact('This change would break a process', e.data.impact, e.message); else toast(e.message, 'error'); }
+      });
     }
 
     function drawBody() {
@@ -250,7 +277,7 @@
       if (tab === 'fields') {
         body.innerHTML = `<div class="builder">
           <aside class="palette card"><h4>Add field</h4>${Object.entries(TYPES).map(([k, t]) => `<button class="pal-btn" data-add="${k}"><span class="pal-ico">${t.icon}</span>${t.label}</button>`).join('')}</aside>
-          <section class="card fields-col"><h4>Fields</h4><ol id="fList" class="field-list"></ol><div id="fProps"></div></section>
+          <section class="card fields-col"><h4>Fields</h4><ol id="fList" class="field-list"></ol>${(form.retired || []).length ? `<p class="small muted retired">Removed earlier, data kept: ${form.retired.map(r => `<code>${esc(r.label || r.key)}</code>`).join(' ')}</p>` : ''}<div id="fProps"></div></section>
           <section class="card preview-col"><h4>Live preview</h4><div id="fPreview"></div></section></div>`;
         $$('[data-add]', body).forEach(b => b.onclick = () => { form.fields.splice(sel + 1, 0, newField(b.dataset.add, form.fields)); sel++; touch(); drawList(); drawProps(); drawPreview(); });
         drawList(); drawProps(); drawPreview();
@@ -304,7 +331,7 @@
       const recForm = f.recordForm ? others.find(o => o.id === Number(f.recordForm)) : null;
       box.innerHTML = `<div class="props"><h4>Field settings</h4>
         <label>Label<input data-p="label" value="${esc(f.label)}"></label>
-        <label>Key <small class="muted">(name in SQL &amp; formulas)</small><input data-p="key" class="mono" value="${esc(f.key)}"></label>
+        <label>Key <small class="muted">(name in SQL &amp; formulas${savedKeys.has(f.key) ? '; fixed once saved' : ''})</small><input data-p="key" class="mono" value="${esc(f.key)}" ${savedKeys.has(f.key) ? 'readonly title="A saved field keeps its key: data and rules refer to it. Remove the field and add a new one to change it."' : ''}></label>
         <label>Type<select data-p="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${k === f.type ? 'selected' : ''}>${t.label}</option>`).join('')}</select></label>
         ${f.type === 'heading' ? '' : `<div class="row2"><label class="check"><input type="checkbox" data-p="required" ${f.required ? 'checked' : ''}><span>Required</span></label>
           <label class="check"><input type="checkbox" data-p="width" ${f.width === 'half' ? 'checked' : ''}><span>Half width</span></label></div>`}

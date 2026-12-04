@@ -52,7 +52,7 @@ test('a good leave process becomes a plan, and the plan runs in the engine', () 
   const g = flows[0].graph;
   assert.equal(g.nodes[0].formId, 100);
   assert.equal(g.nodes.find(n => n.name === 'Manager approval').assignee.tagIds[0], 1);
-  assert.deepEqual(FB.logic.lintFlow(g, [100, 9, 10], [{ id: 100, fields: forms[0].fields }, { id: 9, fields: [] }]), []);
+  assert.deepEqual(FB.logic.lintFlow(g, [100, 9, 10], [{ id: 100, fields: forms[0].fields }, { id: 9, fields: [{ key: 'decision', label: 'Decision', type: 'radio' }] }]), []);
   // run it for real: 7 days -> manager task -> approve -> end "Approved"
   const formMap = new Map([[100, { id: 100, name: 'Leave request', fields: forms[0].fields }], [9, { id: 9, name: 'Approval', fields: [] }]]);
   const proc = { id: 1, flowName: 'Leave request', graph: g, vars: { initiator: { name: 'Bram' }, process: 'x', days: 7 }, title: '', status: 'running' };

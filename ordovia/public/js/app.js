@@ -179,7 +179,7 @@
   // ---------------- task ----------------
   FB.route('/task/:id', async (main, { id }) => {
     const d = await api.get('/tasks/' + Number(id));
-    const t = d.task, form = t.form_id ? formById(t.form_id) : null;
+    const t = d.task, form = t.form_id ? (d.form || formById(t.form_id)) : null;
     main.innerHTML = `<div class="page"><div class="page-head"><div><a class="crumb" href="#/processes/${t.instance_id}">← ${esc(t.process)}</a><h1>${esc(t.name)}</h1>
       <p class="muted small">${t.status === 'open' && t.due_at ? `<span class="${t.due_at < new Date().toISOString().slice(0, 19).replace('T', ' ') ? 'danger-text' : ''}">${esc(dueText(t.due_at))}</span> · ` : ''}for ${d.canComplete ? 'you' : esc(d.assignee)}</p></div><div class="actions">${d.canReassign ? '<button class="btn small" id="reassign">Reassign…</button>' : ''}<span class="status s-${esc(t.status)}">${esc(t.status)}</span></div></div>
       ${t.status === 'open' && d.round > 1 ? `<div class="card instructions"><b>This step came back (round ${d.round}).</b> Your earlier answers are filled in. See the reason in the earlier steps on the right, correct what is needed and send it on.</div>` : ''}
@@ -264,6 +264,7 @@
         ${(s.links || []).length ? `<div class="step-docs">${FB.org.linkList(s.links)}</div>` : ''}
         ${s.next.length > 1 ? `<div class="small muted">${s.next.map(n => `${esc(n.when || 'otherwise')} → ${esc(n.to)}`).join(' · ')}</div>` : ''}</li>`).join('')}</ol></div>`;
     FB.org.links($('#hbLinks', main), { type: 'flow', id: h.id }, { title: 'Links', outLabel: 'Refers to', inLabel: 'Linked from' });
+    if ((h.revisions || []).length > 1 || (h.revisions || []).some(r => r.changes.length || r.note)) main.querySelector('.page').insertAdjacentHTML('beforeend', `<h2>Revisions</h2><div class="table-wrap"><table class="grid"><thead><tr><th>Version</th><th>Date</th><th>By</th><th>What changed</th></tr></thead><tbody>${h.revisions.map(r => `<tr><td>v${r.version}${r.version === h.version ? ' <span class="muted">(current)</span>' : ''}</td><td>${esc(fmtDate(r.saved_at))}</td><td>${esc(r.who || '–')}</td><td>${r.note ? `<b>${esc(r.note)}</b><br>` : ''}<span class="small">${r.changes.length ? r.changes.map(esc).join('<br>') : '<span class="muted">–</span>'}</span></td></tr>`).join('')}</tbody></table></div>`);
     const rv = $('#hbReview', main);
     if (rv) rv.onclick = async () => { try { await api.post(`/flows/${h.id}/review`); toast('Marked as reviewed', 'ok'); FB.render(); } catch (e) { toast(e.message, 'error'); } };
   });

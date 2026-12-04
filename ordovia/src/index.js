@@ -23,6 +23,7 @@ import { localize, trText } from './localize.js';
 import { snapshot, restoreSnapshot, exportZip } from './backup.js';
 import { msOn, newAttempt, authorizeUrl, exchangeCode, verifyIdToken } from './msauth.js';
 import { stripe } from './billing.js';
+import { diffForm, diffFlow, mergeRetired, typeCompatible } from './revisions.js';
 import { issueToken, openToken, useToken, mailLink, limitCheck, limitHit, limitClear, clientIp } from './accounts.js';
 export { TenantDO, ControlDO } from './tenant-do.js';
 
@@ -558,7 +559,7 @@ route('GET', '/api/meta', async (c) => {
     areas: await all(c.db, 'SELECT id, name, description, color, owner_id FROM areas ORDER BY name'),
     documents: await all(c.db, "SELECT id, name, kind, area_id, status FROM documents WHERE status != 'archived' ORDER BY name"),
     personFields: await personFields(c),
-    forms: forms.filter(f => f.status !== 'archived' || c.user.is_admin).map(f => ({ id: f.id, name: f.name, slug: f.slug, description: f.description, fields: f.fields, checks: f.checks, area_id: f.area_id, status: f.status, is_class: !!f.is_class, kind: kindOf(f), canView: canViewForm(c.user, D, f), canAdd: f.status === 'archived' ? false : canAddForm(c.user, D, f) })),
+    forms: forms.filter(f => f.status !== 'archived' || c.user.is_admin).map(f => ({ id: f.id, name: f.name, slug: f.slug, description: f.description, fields: f.fields, retired: f.retired, version: f.version, checks: f.checks, area_id: f.area_id, status: f.status, is_class: !!f.is_class, kind: kindOf(f), canView: canViewForm(c.user, D, f), canAdd: f.status === 'archived' ? false : canAddForm(c.user, D, f) })),
     openTasks: (await openTasksFor(c, c.user.id)).length,
   };
 });
@@ -640,14 +641,14 @@ async function startRun(c, flow, opts) {
     if (!formRes.ok) throw new HttpError(422, 'Please check the form', { errors: formRes.errors, formErrors: formRes.formErrors });
   }
   const starter = opts.source === 'web' ? null : c.user.id;
-  const iid = await run(c.db, 'INSERT INTO instances(flow_id, flow_version, graph, title, status, vars, started_by, created_at, source, external_ref, callback_url, subject_form_id, subject_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    flow.id, flow.version, flow.graph, subject ? flow.name + ' – ' + subject.label : flow.name, 'running', JSON.stringify(vars), starter, now(), opts.source || 'app', ref, opts.callback || null, subjectForm ? subjectForm.id : null, subject ? subject.id : null);
+  const iid = await run(c.db, 'INSERT INTO instances(flow_id, flow_version, graph, title, status, vars, started_by, created_at, source, external_ref, callback_url, subject_form_id, subject_id, forms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    flow.id, flow.version, flow.graph, subject ? flow.name + ' – ' + subject.label : flow.name, 'running', JSON.stringify(vars), starter, now(), opts.source || 'app', ref, opts.callback || null, subjectForm ? subjectForm.id : null, subject ? subject.id : null, JSON.stringify(await pinForms(c, graph, forms)));
   const proc = { id: iid, flowName: flow.name, graph, vars, title: subject ? `${flow.name} – ${subject.label}` : `${flow.name} #${iid}`, status: 'running', started_by: starter, finished_at: null, ref, callback: opts.callback || null };
   const tx = new Tx(c.db);
   const io = await runtimeIO(c, tx, proc);
   io.log(opts.source === 'web' ? `Request received from the web form (${initiator.name}${initiator.email ? ', ' + initiator.email : ''})` : opts.source === 'api' ? `Started through the API by ${c.user.name}${ref ? ' (reference ' + ref + ')' : ''}` : `Started by ${c.user.name}`, starter);
   if (startForm) {
-    tx.add('INSERT INTO submissions(form_id, person_id, instance_id, data, created_at) VALUES (?,?,?,?,?)', startForm.id, starter, iid, JSON.stringify(formRes.data), now());
+    tx.add('INSERT INTO submissions(form_id, person_id, instance_id, data, created_at, form_version) VALUES (?,?,?,?,?,?)', startForm.id, starter, iid, JSON.stringify(formRes.data), now(), startForm.version);
     for (const st of attachStatements(c, startForm, formRes.data, iid)) tx.stmts.push(st);
     mergeFormData(proc, startForm, formRes.data, formRes.linked);
   }
@@ -671,7 +672,7 @@ async function runtimeIO(c, tx, proc) {
       if (hook) tx.after.push({ url: hook, payload: notifyBody(hookFormat, { event: 'task.created', text: `New task: ${t.name} – ${proc.title} (for ${D.describe(t.assignee)})`, link: origin + '/app/#/', task: t.name, process: proc.title }) });
     },
     createTimer: (t) => tx.add('INSERT INTO timers(instance_id, node_id, name, wake_at, created_at) VALUES (?,?,?,?,?)', proc.id, t.nodeId, t.name, t.wakeAt, now()),
-    createRecord: (form, data) => tx.add('INSERT INTO submissions(form_id, person_id, instance_id, data, created_at) VALUES (?,?,?,?,?)', form.id, null, proc.id, JSON.stringify(data), now()),
+    createRecord: (form, data) => tx.add('INSERT INTO submissions(form_id, person_id, instance_id, data, created_at, form_version) VALUES (?,?,?,?,?,?)', form.id, null, proc.id, JSON.stringify(data), now(), form.version),
     updateRecord: (form, rid, patch) => tx.add('UPDATE submissions SET data = json_patch(data, ?), updated_at = ? WHERE id = ? AND form_id = ?', JSON.stringify(patch), now(), rid, form.id),
     webhook: (url, payload, format) => {
       if (!/^https:\/\//.test(url || '')) return;
@@ -760,7 +761,7 @@ function afterwards(graph, nodeId, D) {
   return '';
 }
 route('GET', '/api/tasks/:id', async (c, { id }) => {
-  const t = await first(c.db, `SELECT t.*, i.vars, i.title AS process, i.started_by, i.graph, i.id AS iid, i.flow_id, i.status AS istatus, i.created_at AS started_at, sp.name AS starter, fo.owner_id AS flow_owner
+  const t = await first(c.db, `SELECT t.*, i.vars, i.forms AS pins, i.title AS process, i.started_by, i.graph, i.id AS iid, i.flow_id, i.status AS istatus, i.created_at AS started_at, sp.name AS starter, fo.owner_id AS flow_owner
     FROM tasks t JOIN instances i ON i.id = t.instance_id LEFT JOIN persons sp ON sp.id = i.started_by LEFT JOIN flows fo ON fo.id = i.flow_id WHERE t.id = ?`, Number(id));
   if (!t) throw new HttpError(404, 'Task not found');
   const inst = { id: t.iid, started_by: t.started_by, vars: t.vars };
@@ -771,6 +772,7 @@ route('GET', '/api/tasks/:id', async (c, { id }) => {
     FROM submissions s LEFT JOIN tasks tk ON tk.id = s.task_id LEFT JOIN persons p ON p.id = s.person_id WHERE s.instance_id = ? ORDER BY s.id`, t.iid);
   const own = t.submission_id ? previous.find(s => s.id === t.submission_id) : null;
   return {
+    form: t.form_id ? await pinnedForm(c, t.pins, t.form_id).catch(() => null) : null,
     task: { id: t.id, name: t.name, status: t.status, form_id: t.form_id, created_at: t.created_at, due_at: t.due_at, completed_at: t.completed_at, instance_id: t.iid, process: t.process },
     instructions: node.instructions || '',
     round: (await first(c.db, 'SELECT count(*) AS n FROM tasks WHERE instance_id = ? AND node_id = ? AND id < ?', t.iid, t.node_id, t.id)).n + 1,
@@ -789,7 +791,7 @@ route('GET', '/api/tasks/:id', async (c, { id }) => {
 
 route('POST', '/api/tasks/:id/complete', async (c, { id }) => {
   const b = await c.body();
-  const t = await first(c.db, 'SELECT t.*, i.vars, i.title, i.started_by, i.graph, i.status AS istatus, i.external_ref, i.callback_url, f.name AS flow_name, f.owner_id AS flow_owner FROM tasks t JOIN instances i ON i.id = t.instance_id JOIN flows f ON f.id = i.flow_id WHERE t.id = ?', Number(id));
+  const t = await first(c.db, 'SELECT t.*, i.vars, i.forms AS pins, i.title, i.started_by, i.graph, i.status AS istatus, i.external_ref, i.callback_url, f.name AS flow_name, f.owner_id AS flow_owner FROM tasks t JOIN instances i ON i.id = t.instance_id JOIN flows f ON f.id = i.flow_id WHERE t.id = ?', Number(id));
   if (!t) throw new HttpError(404, 'Task not found');
   if (t.status !== 'open') throw new HttpError(409, 'This task is no longer open');
   const D = await c.dir();
@@ -800,10 +802,10 @@ route('POST', '/api/tasks/:id/complete', async (c, { id }) => {
   // Guard against double completion inside the same atomic batch.
   tx.add("UPDATE tasks SET status = 'done', completed_by = ?, completed_at = ? WHERE id = ? AND status = 'open'", c.user.id, now(), t.id);
   if (t.form_id) {
-    const form = await c.form(t.form_id);
+    const form = await pinnedForm(c, t.pins, t.form_id);
     const res = await finalizeForm(c, form, b.data, proc.vars);
     if (!res.ok) throw new HttpError(422, 'Please check the form', { errors: res.errors, formErrors: res.formErrors });
-    tx.add('INSERT INTO submissions(form_id, person_id, instance_id, task_id, data, created_at) VALUES (?,?,?,?,?,?)', form.id, c.user.id, t.instance_id, t.id, JSON.stringify(res.data), now());
+    tx.add('INSERT INTO submissions(form_id, person_id, instance_id, task_id, data, created_at, form_version) VALUES (?,?,?,?,?,?,?)', form.id, c.user.id, t.instance_id, t.id, JSON.stringify(res.data), now(), form.version);
     tx.add('UPDATE tasks SET submission_id = last_insert_rowid() WHERE id = ?', t.id);
     for (const st of attachStatements(c, form, res.data, t.instance_id)) tx.stmts.push(st);
     mergeFormData(proc, form, res.data, res.linked);
@@ -934,7 +936,8 @@ route('GET', '/api/handbook/:id', async (c, { id }) => {
   steps.forEach(x => { x.documents = x.docIds.map(i => docMap.get(i) && { ...docMap.get(i), section: String(x.docSections[i] || '') }).filter(Boolean); });
   return { id: f.id, name: f.name, description: f.description, doc: parse(f.doc, {}), version: f.version, updated_at: f.updated_at, graph, steps, stats,
     status: f.status, area_id: f.area_id, area: f.area_name || '', owner_id: f.owner_id, owner: f.owner_name || '', reviewMonths: f.review_months, reviewedAt: f.reviewed_at, reviewDue: due, overdue: !!(due && due < now().slice(0, 10)),
-    canReview: !!(c.user.is_admin || (f.owner_id && f.owner_id === c.user.id)) };
+    canReview: !!(c.user.is_admin || (f.owner_id && f.owner_id === c.user.id)),
+    revisions: (await all(c.db, 'SELECT v.version, v.saved_at, v.note, v.changes, p.name AS who FROM flow_versions v LEFT JOIN persons p ON p.id = v.saved_by WHERE v.flow_id = ? ORDER BY v.id DESC LIMIT 15', f.id)).map(r => ({ version: r.version, saved_at: r.saved_at, who: r.who || '', note: r.note || '', changes: parse(r.changes, []) })) };
 });
 // "I have read this process and it is still right": restarts the review clock (admin or the process owner)
 route('POST', '/api/flows/:id/review', async (c, { id }) => {
@@ -1011,10 +1014,45 @@ route('POST', '/api/admin/forms', async (c) => {
   await c.db.batch(formViewSQL({ id, slug, fields: [] }).map(s => c.db.prepare(s)));
   return { id };
 }, { admin: true });
+// ---- revisions of forms: every change that matters is a new version, and a change may not break a process
+async function ensureFormVersion(c, f) {
+  await c.db.prepare("INSERT INTO form_versions(form_id, version, name, fields, checks, saved_at, note, changes) SELECT ?1, ?2, ?3, ?4, ?5, ?6, '', '[]' WHERE NOT EXISTS (SELECT 1 FROM form_versions WHERE form_id = ?1 AND version = ?2)")
+    .bind(f.id, f.version, f.name, JSON.stringify(f.fields), JSON.stringify(f.checks), now()).run();
+}
+/** The versions of the forms a process uses, fixed when a case starts: {formId: version}. */
+async function pinForms(c, graph, forms) {
+  const pins = {};
+  for (const n of graph.nodes || []) for (const fid of [n.formId, n.subjectForm]) {
+    const f = fid && forms.find(x => x.id === Number(fid));
+    if (f && !pins[f.id]) { await ensureFormVersion(c, f); pins[f.id] = f.version; }
+  }
+  return pins;
+}
+/** The form as it was when the case started (a running case does not feel later changes). */
+async function pinnedForm(c, pinsJson, formId) {
+  const live = await c.form(formId), v = parse(pinsJson, {})[live.id];
+  if (!v || v === live.version) return live;
+  const row = await first(c.db, 'SELECT fields, checks FROM form_versions WHERE form_id = ? AND version = ?', live.id, v);
+  return row ? { ...live, fields: parse(row.fields, []), checks: parse(row.checks, []), version: v } : live;
+}
+/** Which processes would stop working with this form? Only what is NEW counts: a process that already had problems is not blamed for them. */
+async function formImpact(c, oldForm, newForm) {
+  const all_ = await c.forms(), swap = (list, f) => list.map(x => (x.id === f.id ? f : x));
+  const live = (list) => list.filter(x => x.status !== 'archived').map(x => x.id);
+  const before = all_, after = swap(all_, newForm), out = [];
+  for (const fl of await all(c.db, "SELECT id, name, status, graph FROM flows WHERE status != 'archived'")) {
+    const g = parse(fl.graph, { nodes: [], edges: [] });
+    if (!g.nodes.some(n => Number(n.formId) === newForm.id || Number(n.subjectForm) === newForm.id)) continue;
+    const was = new Set(FB.logic.lintFlow(g, live(before), before)), now_ = FB.logic.lintFlow(g, live(after), after).filter(x => !was.has(x));
+    out.push({ id: fl.id, name: fl.name, status: fl.status, issues: now_ });
+  }
+  void oldForm;
+  return out;
+}
 route('PUT', '/api/admin/forms/:id', async (c, { id }) => {
   const old = await c.form(id);
   const b = await c.body();
-  const form = { ...old, name: String(b.name || old.name).slice(0, 120), description: String(b.description || ''), fields: Array.isArray(b.fields) ? b.fields : [], checks: Array.isArray(b.checks) ? b.checks : [], access: b.access || {},
+  const form = { ...old, name: String(b.name || old.name).slice(0, 120), description: String(b.description || ''), fields: Array.isArray(b.fields) ? b.fields : [], checks: Array.isArray(b.checks) ? b.checks : [], access: b.access && typeof b.access === 'object' ? b.access : old.access,
     area_id: b.area_id === undefined ? old.area_id : await areaOf(c, b.area_id), status: cleanStatus(b.status, old.status), owner_id: b.owner_id === undefined ? old.owner_id : await personOf(c, b.owner_id),
     is_class: b.is_class === undefined ? old.is_class : (b.is_class ? 1 : 0) };
   if (form.status === 'archived' && old.status !== 'archived') {
@@ -1024,11 +1062,46 @@ route('PUT', '/api/admin/forms/:id', async (c, { id }) => {
   const problems = FB.logic.lint(form);
   if (problems.length) throw new HttpError(400, problems[0], { problems });
   if (form.status === 'active' && old.status !== 'active' && !form.area_id) throw new HttpError(409, NEEDS_HOME);
-  await c.db.batch([
-    c.db.prepare('UPDATE forms SET name = ?, description = ?, fields = ?, checks = ?, access = ?, area_id = ?, status = ?, owner_id = ?, is_class = ?, updated_at = ? WHERE id = ?')
-      .bind(form.name, form.description, JSON.stringify(form.fields), JSON.stringify(form.checks), JSON.stringify(form.access), form.area_id, form.status, form.owner_id, form.is_class ? 1 : 0, now(), form.id),
+  return saveForm(c, old, form, String(b.note || '').slice(0, 300));
+}, { admin: true });
+/** Store a changed form: guard the data, check the processes, make a new version, keep the removed fields known. */
+async function saveForm(c, old, form, note) {
+  const d = diffForm(old, form);
+  if (d.typeChanged.length) {
+    const n = (await first(c.db, 'SELECT COUNT(*) AS n FROM submissions WHERE form_id = ?', form.id)).n;
+    const bad = n ? d.typeChanged.find(t => !typeCompatible(t.from, t.to)) : null;
+    if (bad) throw new HttpError(409, `The type of “${bad.label}” can not change from ${bad.from} to ${bad.to}: ${n} filled-in form${n === 1 ? '' : 's'} already hold data in it. Add a new field instead.`);
+  }
+  const impact = d.changes.length ? await formImpact(c, old, form) : [];
+  const breaking = impact.filter(x => x.status === 'active' && x.issues.length);
+  if (breaking.length) throw new HttpError(409, `This change would stop the process “${breaking[0].name}” from working: ${breaking[0].issues[0]}`, { impact: breaking });
+  const version = d.changes.length ? old.version + 1 : old.version;
+  form.version = version; form.retired = mergeRetired(old.retired, d.removed, form.fields);
+  await ensureFormVersion(c, old);   // (the version we leave behind is always in the history)
+  const st = [
+    c.db.prepare('UPDATE forms SET name = ?, description = ?, fields = ?, checks = ?, access = ?, area_id = ?, status = ?, owner_id = ?, is_class = ?, version = ?, retired = ?, updated_at = ? WHERE id = ?')
+      .bind(form.name, form.description, JSON.stringify(form.fields), JSON.stringify(form.checks), JSON.stringify(form.access), form.area_id, form.status, form.owner_id, form.is_class ? 1 : 0, version, JSON.stringify(form.retired), now(), form.id),
     ...formViewSQL(form).map(s => c.db.prepare(s)),
-  ]);
+  ];
+  if (d.changes.length) st.push(c.db.prepare('INSERT INTO form_versions(form_id, version, name, fields, checks, saved_at, saved_by, note, changes) VALUES (?,?,?,?,?,?,?,?,?)')
+    .bind(form.id, version, form.name, JSON.stringify(form.fields), JSON.stringify(form.checks), now(), c.user.id, note, JSON.stringify(d.changes)));
+  await c.db.batch(st);
+  if (d.changes.length) c.note(form.name, 'version ' + version + ': ' + d.changes.slice(0, 3).join('; '));
+  return { version, changes: d.changes, impact: impact.filter(x => x.issues.length) };
+}
+route('GET', '/api/admin/forms/:id/versions', async (c, { id }) => {
+  const f = await c.form(id); await ensureFormVersion(c, f);
+  const rows = await all(c.db, 'SELECT v.version, v.name, v.saved_at, v.note, v.changes, p.name AS who, v.fields FROM form_versions v LEFT JOIN persons p ON p.id = v.saved_by WHERE v.form_id = ? ORDER BY v.version DESC', f.id);
+  const counts = Object.fromEntries((await all(c.db, 'SELECT form_version AS v, COUNT(*) AS n FROM submissions WHERE form_id = ? GROUP BY form_version', f.id)).map(r => [r.v ?? 0, r.n]));
+  const running = Object.fromEntries((await all(c.db, "SELECT json_extract(forms, '$.' || ?) AS v, COUNT(*) AS n FROM instances WHERE status = 'running' AND json_extract(forms, '$.' || ?) IS NOT NULL GROUP BY 1", String(f.id), String(f.id))).map(r => [r.v, r.n]));
+  return { current: f.version, versions: rows.map(r => ({ version: r.version, name: r.name, saved_at: r.saved_at, who: r.who, note: r.note || '', changes: parse(r.changes, []), fields: parse(r.fields, []).filter(x => x.type !== 'heading').length, records: counts[r.version] || 0, runningCases: running[r.version] || 0 })) };
+}, { admin: true });
+route('POST', '/api/admin/forms/:id/restore', async (c, { id }) => {
+  const old = await c.form(id), v = Number((await c.body()).version);
+  const row = await first(c.db, 'SELECT * FROM form_versions WHERE form_id = ? AND version = ?', old.id, v);
+  if (!row) throw new HttpError(404, 'Version not found');
+  const form = { ...old, name: row.name, fields: parse(row.fields, []), checks: parse(row.checks, []) };
+  return saveForm(c, old, form, 'Restored version ' + v);
 }, { admin: true });
 route('DELETE', '/api/admin/forms/:id', async (c, { id }) => {
   const f = await c.form(id);
@@ -1061,7 +1134,7 @@ route('POST', '/api/admin/flows', async (c) => {
   const graph = { nodes: [{ id: 'n1', type: 'start', name: 'Start', x: 80, y: 160 }, { id: 'n2', type: 'end', name: 'Done', x: 460, y: 160 }], edges: [{ id: 'e1', from: 'n1', to: 'n2' }] };
   const fid = await run(c.db, 'INSERT INTO flows(name, description, graph, doc, version, area_id, status, owner_id, review_months, updated_at) VALUES (?,?,?,?,1,?,?,?,12,?)',
     String(b.name || 'New process').slice(0, 120), '', JSON.stringify(graph), '{}', await areaOf(c, b.area_id), 'draft', c.user.id, now());
-  await snapshotFlow(c, { id: fid, name: String(b.name || 'New process'), graph: JSON.stringify(graph), doc: '{}', version: 1 });
+  await snapshotFlow(c, { id: fid, name: String(b.name || 'New process'), graph: JSON.stringify(graph), doc: '{}', version: 1, note: '', changes: [] });
   return { id: fid };
 }, { admin: true });
 route('PUT', '/api/admin/flows/:id', async (c, { id }) => {
@@ -1086,9 +1159,12 @@ route('PUT', '/api/admin/flows/:id', async (c, { id }) => {
   await run(c.db, 'UPDATE flows SET name = ?, description = ?, graph = ?, doc = ?, version = ?, area_id = ?, status = ?, owner_id = ?, review_months = ?, updated_at = ? WHERE id = ?',
     String(b.name || f.name).slice(0, 120), String(b.description || ''), graph, JSON.stringify(b.doc || {}), version,
     b.area_id === undefined ? f.area_id : await areaOf(c, b.area_id), status, b.owner_id === undefined ? f.owner_id : await personOf(c, b.owner_id), months, now(), f.id);
-  if (version !== f.version) await snapshotFlow(c, { id: f.id, name: String(b.name || f.name), graph, doc: JSON.stringify(b.doc || {}), version });
+  const fname = (fid) => (allForms.find(x => x.id === Number(fid)) || {}).name || '';
+  const changes = version !== f.version ? diffFlow(parse(f.graph, { nodes: [], edges: [] }), graphObj, fname) : [];
+  if (version !== f.version) await snapshotFlow(c, { id: f.id, name: String(b.name || f.name), graph, doc: JSON.stringify(b.doc || {}), version, note: String(b.note || '').slice(0, 300), changes });
+  if (version !== f.version && changes.length) c.note(String(b.name || f.name), 'version ' + version + ': ' + changes.slice(0, 3).join('; '));
   if (status !== f.status) c.note(String(b.name || f.name), 'Status: ' + f.status + ' → ' + status);
-  return { version, issues, status, note, graph: graphObj };
+  return { version, issues, status, note, graph: graphObj, changes };
 }, { admin: true });
 route('DELETE', '/api/admin/flows/:id', async (c, { id }) => {
   const f = await first(c.db, 'SELECT id, name, status FROM flows WHERE id = ?', Number(id));
@@ -1102,13 +1178,13 @@ route('DELETE', '/api/admin/flows/:id', async (c, { id }) => {
 /** Remember a flow's state at this version (history to look at or restore). Keeps the last 40. */
 async function snapshotFlow(c, f) {
   await c.db.batch([
-    c.db.prepare('INSERT INTO flow_versions(flow_id, version, name, graph, doc, saved_at, saved_by) VALUES (?,?,?,?,?,?,?)').bind(f.id, f.version, f.name, f.graph, f.doc, now(), c.user.id),
+    c.db.prepare('INSERT INTO flow_versions(flow_id, version, name, graph, doc, saved_at, saved_by, note, changes) VALUES (?,?,?,?,?,?,?,?,?)').bind(f.id, f.version, f.name, f.graph, f.doc, now(), c.user.id, f.note || '', JSON.stringify(f.changes || [])),
     c.db.prepare('DELETE FROM flow_versions WHERE flow_id = ? AND id NOT IN (SELECT id FROM flow_versions WHERE flow_id = ? ORDER BY id DESC LIMIT 40)').bind(f.id, f.id),
   ]);
 }
 route('GET', '/api/admin/flows/:id/versions', async (c, { id }) => {
-  const rows = await all(c.db, 'SELECT v.id, v.version, v.name, v.saved_at, p.name AS who, v.graph FROM flow_versions v LEFT JOIN persons p ON p.id = v.saved_by WHERE v.flow_id = ? ORDER BY v.id DESC', Number(id));
-  return rows.map(r => { const g = parse(r.graph, { nodes: [] }); return { id: r.id, version: r.version, name: r.name, saved_at: r.saved_at, who: r.who, steps: g.nodes.length, tasks: g.nodes.filter(n => n.type === 'task').length }; });
+  const rows = await all(c.db, 'SELECT v.id, v.version, v.name, v.saved_at, v.note, v.changes, p.name AS who, v.graph FROM flow_versions v LEFT JOIN persons p ON p.id = v.saved_by WHERE v.flow_id = ? ORDER BY v.id DESC', Number(id));
+  return rows.map(r => { const g = parse(r.graph, { nodes: [] }); return { id: r.id, version: r.version, name: r.name, saved_at: r.saved_at, who: r.who, note: r.note || '', changes: parse(r.changes, []), steps: g.nodes.length, tasks: g.nodes.filter(n => n.type === 'task').length }; });
 }, { admin: true });
 route('GET', '/api/admin/flows/:id/versions/:vid', async (c, { id, vid }) => {
   const v = await first(c.db, 'SELECT * FROM flow_versions WHERE id = ? AND flow_id = ?', Number(vid), Number(id));
@@ -1122,7 +1198,7 @@ route('POST', '/api/admin/flows/:id/restore', async (c, { id }) => {
   const allF = await c.forms(), issues = FB.logic.lintFlow(parse(v.graph, { nodes: [], edges: [] }), allF.filter(x => x.status !== 'archived').map(x => x.id), allF);
   const version = f.version + 1, status = f.status === 'active' && issues.length ? 'draft' : f.status;
   await run(c.db, 'UPDATE flows SET graph = ?, doc = ?, version = ?, status = ?, updated_at = ? WHERE id = ?', v.graph, v.doc || '{}', version, status, now(), f.id);
-  await snapshotFlow(c, { id: f.id, name: f.name, graph: v.graph, doc: v.doc || '{}', version });
+  await snapshotFlow(c, { id: f.id, name: f.name, graph: v.graph, doc: v.doc || '{}', version, note: 'Restored version ' + v.version, changes: diffFlow(parse(f.graph, { nodes: [], edges: [] }), parse(v.graph, { nodes: [], edges: [] }), (fid) => (allF.find(x => x.id === Number(fid)) || {}).name || '') });
   c.note(f.name, 'Restored version ' + v.version + ' as version ' + version);
   return { version, status };
 }, { admin: true });

@@ -86,7 +86,7 @@
         <div class="actions">
           ${Object.entries(NODE_TYPES).filter(([k]) => k !== 'start').map(([k, t]) => `<button class="btn small node-btn nb-${k}" data-add="${k}">+ ${t.label.replace(' / update', '/upd.')}</button>`).join('')}
           <button class="btn small" id="flFit">Fit</button><button class="btn small" id="flHist">History</button><a class="btn small" href="#/handbook/${flow.id}">Handbook</a>
-          <button class="btn primary" id="flSave">Save</button>
+          <input id="flNote" class="note-input" maxlength="300" placeholder="What changed? (optional)" aria-label="What changed?"><button class="btn primary" id="flSave">Save</button>
         </div>
       </div>
       <div class="designer">
@@ -216,8 +216,8 @@
 
     async function save() {
       try {
-        const r = await FB.api.put('/admin/flows/' + flow.id, { name: flow.name, description: flow.description, graph: g, doc: flow.doc, area_id: flow.area_id, owner_id: flow.owner_id, status: flow.status, review_months: flow.review_months });
-        dirty = false; $('#flSave').textContent = 'Save'; $('#flVer').textContent = r.version;
+        const r = await FB.api.put('/admin/flows/' + flow.id, { note: $('#flNote').value, name: flow.name, description: flow.description, graph: g, doc: flow.doc, area_id: flow.area_id, owner_id: flow.owner_id, status: flow.status, review_months: flow.review_months });
+        dirty = false; $('#flSave').textContent = 'Save'; $('#flNote').value = ''; $('#flVer').textContent = r.version;
         if (r.status !== flow.status) { flow.status = r.status; }
         const rs = (r.graph.nodes || []).find(n => n.type === 'start'), ls = g.nodes.find(n => n.type === 'start'); if (rs && ls && rs.publicToken !== ls.publicToken) { if (rs.publicToken) ls.publicToken = rs.publicToken; else delete ls.publicToken; }
         $('#flStatus').innerHTML = FB.org.status(flow.status);
@@ -229,7 +229,7 @@
     // ---- history: earlier versions, to look at or restore ----
     async function history() {
       const list = await FB.api.get('/admin/flows/' + flow.id + '/versions');
-      const m = FB.ui.modal('Version history', `<p class="muted small">Every saved change of the flow. Restoring makes that version the new current one (running processes keep theirs).</p><div class="table-wrap"><table class="grid"><thead><tr><th>Version</th><th>Saved</th><th>By</th><th>Steps</th><th></th></tr></thead><tbody>${list.map((v, i) => `<tr><td>v${v.version}${i === 0 ? ' <span class="muted">(current)</span>' : ''}</td><td>${esc(FB.ui.fmtDate(v.saved_at))}</td><td>${esc(v.who || '–')}</td><td>${v.steps}</td><td>${i === 0 ? '' : `<button class="btn small" data-restore="${v.id}">Restore</button>`}</td></tr>`).join('')}</tbody></table></div>`, { wide: true });
+      const m = FB.ui.modal('Version history', `<p class="muted small">Every saved change of the flow. Restoring makes that version the new current one (running processes keep theirs).</p><div class="table-wrap"><table class="grid"><thead><tr><th>Version</th><th>Saved</th><th>By</th><th>What changed</th><th>Steps</th><th></th></tr></thead><tbody>${list.map((v, i) => `<tr><td>v${v.version}${i === 0 ? ' <span class="muted">(current)</span>' : ''}</td><td>${esc(FB.ui.fmtDate(v.saved_at))}</td><td>${esc(v.who || '–')}</td><td>${v.note ? `<b>${esc(v.note)}</b><br>` : ''}<span class="small">${(v.changes || []).length ? v.changes.map(esc).join('<br>') : '<span class="muted">–</span>'}</span></td><td>${v.steps}</td><td>${i === 0 ? '' : `<button class="btn small" data-restore="${v.id}">Restore</button>`}</td></tr>`).join('')}</tbody></table></div>`, { wide: true });
       $$('[data-restore]', m.root).forEach(b => b.onclick = async () => {
         if (dirty && !confirm('You have unsaved changes; they will be lost. Restore anyway?')) return;
         try { await FB.api.post('/admin/flows/' + flow.id + '/restore', { versionId: Number(b.dataset.restore) }); dirty = false; m.close(); toast('Version restored', 'ok'); FB.render(); } catch (e) { toast(e.message, 'error'); }

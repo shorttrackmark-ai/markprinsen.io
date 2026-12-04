@@ -55,5 +55,9 @@ export const MIGRATIONS = [
  {
   "name": "0014_microsoft.sql",
   "sql": "ALTER TABLE persons ADD COLUMN ms_tid TEXT;\nALTER TABLE persons ADD COLUMN ms_oid TEXT;\nCREATE UNIQUE INDEX persons_ms ON persons(ms_tid, ms_oid) WHERE ms_oid IS NOT NULL;"
+ },
+ {
+  "name": "0015_revisions.sql",
+  "sql": "ALTER TABLE forms ADD COLUMN version INTEGER NOT NULL DEFAULT 1;\nALTER TABLE forms ADD COLUMN retired TEXT NOT NULL DEFAULT '[]';\nCREATE TABLE form_versions (\n  id INTEGER PRIMARY KEY,\n  form_id INTEGER NOT NULL REFERENCES forms(id) ON DELETE CASCADE,\n  version INTEGER NOT NULL,\n  name TEXT NOT NULL,\n  fields TEXT NOT NULL,\n  checks TEXT NOT NULL DEFAULT '[]',\n  saved_at TEXT,\n  saved_by INTEGER REFERENCES persons(id) ON DELETE SET NULL,\n  note TEXT,\n  changes TEXT NOT NULL DEFAULT '[]'\n);\nCREATE INDEX ix_formver ON form_versions(form_id, version);\nINSERT INTO form_versions(form_id, version, name, fields, checks, saved_at, note) SELECT id, 1, name, fields, checks, updated_at, '' FROM forms;\nALTER TABLE instances ADD COLUMN forms TEXT;\nALTER TABLE submissions ADD COLUMN form_version INTEGER;\nALTER TABLE flow_versions ADD COLUMN note TEXT;\nALTER TABLE flow_versions ADD COLUMN changes TEXT NOT NULL DEFAULT '[]';"
  }
 ];

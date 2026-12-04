@@ -5,7 +5,7 @@ import { FB } from '../src/lib.js';
 
 const N = (id, type, name, extra = {}) => ({ id, type, name, x: 0, y: 0, ...extra });
 const E = (from, to, extra = {}) => ({ id: from + to, from, to, ...extra });
-const lint = (nodes, edges) => FB.logic.lintFlow({ nodes, edges }, [1], [{ id: 1, fields: [] }]);
+const lint = (nodes, edges) => FB.logic.lintFlow({ nodes, edges }, [1], [{ id: 1, fields: [{ key: 'x', label: 'X', type: 'number' }, { key: 'bad', label: 'Bad', type: 'checkbox' }] }]);
 
 const good = () => ({
   nodes: [N('s', 'start', 'Start'), N('t', 'task', 'Fill in', { formId: 1 }), N('d', 'decision', 'Big?'), N('a', 'end', 'Approved'), N('r', 'end', 'Rejected')],

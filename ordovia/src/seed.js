@@ -14,7 +14,7 @@ export const DEMO_ADMIN = { name: 'Demo Admin', email: 'demo@example.com' };
 export async function resetDemo(db, bucket) {
   if (bucket) { try { let cur; do { const l = await bucket.list({ cursor: cur, limit: 500 }); if (l.objects.length) await bucket.delete(l.objects.map(o => o.key)); cur = l.truncated ? l.cursor : null; } while (cur); } catch (e) { console.warn('bucket clean failed', e.message); } }
   const views = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE 'form\\_%' ESCAPE '\\'").all()).results;
-  const order = ['links', 'audit', 'document_versions', 'documents', 'files', 'flow_versions', 'events', 'tasks', 'submissions', 'instances', 'dashboards', 'flows', 'forms', 'api_tokens', 'person_tags', 'tags', 'sessions', 'areas', 'persons', 'settings'];
+  const order = ['links', 'audit', 'document_versions', 'documents', 'files', 'flow_versions', 'form_versions', 'events', 'tasks', 'submissions', 'instances', 'dashboards', 'flows', 'forms', 'api_tokens', 'person_tags', 'tags', 'sessions', 'areas', 'persons', 'settings'];
   await db.batch([...views.map(v => db.prepare('DROP VIEW IF EXISTS "' + v.name + '"')), ...order.map(t => db.prepare('DELETE FROM ' + t))]);
   return seedDemo(db, { ...DEMO_ADMIN, hash: await hashPassword(DEMO_PASSWORD) }, bucket);
 }

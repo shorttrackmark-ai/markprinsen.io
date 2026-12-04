@@ -36,21 +36,24 @@
   };
   I.monthName = (i) => MONTHS[i];
 
+  /** Dutch for a phrase: the dictionary, a date, or a pattern whose captured parts are translated the same way (a sentence inside a sentence). */
+  const look = (core, depth) => {
+    let out = I.dict.get(core);
+    if (out === undefined) { const d = I.date(core); if (d) return d; }
+    if (out === undefined && depth < 3) {
+      for (const p of I.pats) {
+        const m = p.re.exec(core); if (!m) continue;
+        return p.to.replace(/[$](\d)/g, (_, i) => { const g = m[Number(i)], d = look(norm(g), depth + 1); return d === undefined ? g : d; });
+      }
+    }
+    return out;
+  };
   /** The Dutch text for a piece of English text, or null when there is none. */
   I.t = (s) => {
     if (I.lang !== 'nl' || s == null) return s == null ? s : s;
     const lead = /^\s*/.exec(s)[0], tail = /\s*$/.exec(s)[0], core = norm(s);
     if (!core) return s;
-    let out = I.dict.get(core);
-    if (out === undefined) { const d = I.date(core); if (d) out = d; }
-    if (out === undefined) {
-      for (const p of I.pats) {
-        const m = p.re.exec(core); if (!m) continue;
-        // what the pattern captured is translated too when it is a known phrase ("Purchase: Train tickets (€ 5)")
-        out = p.to.replace(/\$(\d)/g, (_, i) => { const g = m[Number(i)], d = I.dict.get(norm(g)); return d === undefined ? g : d; });
-        break;
-      }
-    }
+    const out = look(core, 0);
     if (out === undefined) { if (/[A-Za-z]{3}/.test(core)) I.missing.add(core); return s; }
     return lead + out + tail;
   };

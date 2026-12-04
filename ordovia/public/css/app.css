@@ -763,3 +763,6 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--primary)
 .area-block table.grid th:first-child, .area-block table.grid td:first-child { width: 44%; }
 .area-block table.grid th.num { width: 84px; }
 .area-block table.grid td:last-child { width: 170px; text-align: right; white-space: nowrap; }
+
+.note-input { width: 240px; padding: 5px 8px; font-size: 13px; }
+.retired { margin-top: 10px; }

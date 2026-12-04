@@ -15,19 +15,22 @@ for (const [k, v] of Object.entries(NL)) {
 }
 PATS.sort((a, b) => b.literal - a.literal);
 
+const look = (core, depth) => {
+  let out = DICT.get(core);
+  if (out === undefined && depth < 3) {
+    for (const p of PATS) {
+      const m = p.re.exec(core); if (!m) continue;
+      return p.to.replace(/[$](\d)/g, (_, i) => { const g = m[Number(i)], d = look(norm(g), depth + 1); return d === undefined ? g : d; });
+    }
+  }
+  return out;
+};
 /** The Dutch text for an English phrase; the phrase itself when there is no translation. */
 export function trText(s) {
   if (typeof s !== 'string') return s;
   const lead = /^\s*/.exec(s)[0], tail = /\s*$/.exec(s)[0], core = norm(s);
   if (!core) return s;
-  let out = DICT.get(core);
-  if (out === undefined) {
-    for (const p of PATS) {
-      const m = p.re.exec(core); if (!m) continue;
-      out = p.to.replace(/\$(\d)/g, (_, i) => { const g = m[Number(i)], d = DICT.get(norm(g)); return d === undefined ? g : d; });
-      break;
-    }
-  }
+  const out = look(core, 0);
   return out === undefined ? s : lead + out + tail;
 }
 export const hasText = (s) => DICT.has(norm(s)) || PATS.some(p => p.re.test(norm(s)));

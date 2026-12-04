@@ -214,6 +214,25 @@
         if (!ids.has(e.from) || !ids.has(e.to)) errs.push('An arrow points to a removed step.');
         if (e.condition) { const er = FB.expr.check(e.condition); if (er) errs.push(`Arrow “${e.label || e.condition}”: ${er}`); }
       }
+      // everything a rule or a calculation reads must exist in one of the forms of this process (so a form can not lose a field a process still needs)
+      if (forms) {
+        const provided = new Set(['initiator', 'subject', 'process', 'outcome', 'reference']), used = new Set();
+        for (const n of g.nodes) { if (n.formId) used.add(Number(n.formId)); if (n.subjectForm) used.add(Number(n.subjectForm)); }
+        for (const id of used) {
+          const f = forms.find(x => Number(x.id) === id); if (!f) continue;
+          if (f.slug) provided.add(f.slug);
+          for (const x of f.fields || []) if (x.type !== 'heading' && x.key) { provided.add(x.key); provided.add(x.key + '_label'); }
+        }
+        for (const n of g.nodes) if (n.type === 'action') for (const a of this.assignments(n.assignments)) provided.add(a.name);
+        const gone = (src) => { try { return FB.expr.identifiers(src).map(i => String(i).split('.')[0]).filter(r => !provided.has(r)); } catch (e) { return []; } };
+        const nm = Object.fromEntries(g.nodes.map(n => [n.id, n.name]));
+        for (const e of g.edges) for (const r of new Set(e.condition ? gone(e.condition) : [])) errs.push(`The rule on the arrow “${nm[e.from] || e.from} → ${nm[e.to] || e.to}” uses “${r}”, a field that no form of this process has.`);
+        for (const n of g.nodes) {
+          for (const prop of ['assignments', 'mapping']) for (const a of this.assignments(n[prop])) for (const r of new Set(gone(a.expr))) errs.push(`“${n.name}” uses “${r}”, a field that no form of this process has.`);
+          if (n.recordId) for (const r of new Set(gone(n.recordId))) errs.push(`“${n.name}” uses “${r}”, a field that no form of this process has.`);
+          if (n.type === 'task' && n.assignee && n.assignee.type === 'field' && n.assignee.field && !provided.has(n.assignee.field)) errs.push(`Task “${n.name}” sends the task to the person in “${n.assignee.field}”, a field that no form of this process has.`);
+        }
+      }
       // the route as a whole: everything must be connected to Start, and from everywhere there must be a way to an End
       const starts = g.nodes.filter(n => n.type === 'start');
       if (starts.length === 1) {
