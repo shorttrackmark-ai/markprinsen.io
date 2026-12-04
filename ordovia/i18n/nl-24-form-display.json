@@ -1,0 +1,14 @@
+{
+"Text to read": "Tekst om te lezen",
+"File or image to show": "Bestand of afbeelding tonen",
+"(**bold** works)": "(**vet** werkt)",
+"File from the Files library": "Bestand uit de bibliotheek Bestanden",
+"– choose a file –": "– kies een bestand –",
+"Images are shown in the form, other files as a button. The reader always gets the current published version. Upload files first under Files.": "Afbeeldingen worden in het formulier getoond, andere bestanden als knop. De lezer krijgt altijd de huidige gepubliceerde versie. Upload bestanden eerst onder Bestanden.",
+"Loading…": "Laden…",
+"No file chosen.": "Geen bestand gekozen.",
+"The file cannot be shown.": "Het bestand kan niet getoond worden.",
+"This file is not available.": "Dit bestand is niet beschikbaar.",
+"otherwise": "anders",
+"is greater than": "is groter dan", "is at least": "is minstens", "is less than": "is kleiner dan", "is at most": "is hoogstens"
+}

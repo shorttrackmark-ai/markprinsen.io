@@ -8,9 +8,11 @@
     text: { label: 'Text', icon: 'Aa' }, textarea: { label: 'Long text', icon: '¶' }, number: { label: 'Number', icon: '#' },
     email: { label: 'E-mail', icon: '@' }, date: { label: 'Date', icon: '▦' }, select: { label: 'Dropdown', icon: '▾' },
     radio: { label: 'Choice', icon: '◉' }, checkbox: { label: 'Yes / no', icon: '☑' }, person: { label: 'Person', icon: '☺' },
-    record: { label: 'Link to record', icon: '⛓' }, file: { label: 'File upload', icon: '+' }, calc: { label: 'Calculation', icon: 'ƒ' }, heading: { label: 'Section heading', icon: 'H' },
+    record: { label: 'Link to record', icon: '⛓' }, file: { label: 'File upload', icon: '+' }, calc: { label: 'Calculation', icon: 'ƒ' }, heading: { label: 'Section heading', icon: 'H' }, info: { label: 'Text to read', icon: '¶¶' }, media: { label: 'File or image to show', icon: '▣' },
   };
   const Forms = { TYPES };
+  /** Text blocks and shown files are stored as a “heading” (they hold no answer), with show = 'text' | 'file'. In the builder they are their own kinds. */
+  const uiType = (f) => (f.type === 'heading' ? (f.show === 'text' ? 'info' : f.show === 'file' ? 'media' : 'heading') : f.type);
   FB.forms = Forms;
 
   /** Client-side profile of a person from the directory (for formulas like manager.department). */
@@ -26,6 +28,18 @@
   };
 
   /** Fetch lookup options and render. */
+  /** Fill the shown files: the current published version of the chosen document (what the reader may see is decided by the documents’ own access rules). */
+  let docCache = null;
+  async function resolveMedia(root) {
+    const hosts = [...root.querySelectorAll('[data-doc]')].filter(h => h.dataset.doc); if (!hosts.length) return;
+    try { docCache = docCache && Date.now() - docCache.t < 30000 ? docCache : { t: Date.now(), list: await FB.api.get('/documents') }; } catch (e) { hosts.forEach(h => { h.textContent = 'The file cannot be shown.'; }); return; }
+    for (const h of hosts) {
+      const d = docCache.list.find(x => String(x.id) === h.dataset.doc);
+      if (!d || !d.file_id) { h.textContent = 'This file is not available.'; continue; }
+      h.className = 'ff-media-body';
+      h.innerHTML = String(d.mime || '').startsWith('image/') ? `<a href="/api/files/${d.file_id}" target="_blank" rel="noopener"><img src="/api/files/${d.file_id}" alt="${esc(d.name)}"></a>` : `<a class="btn" href="/api/files/${d.file_id}" target="_blank" rel="noopener">📎 ${esc(d.name)}</a>`;
+    }
+  }
   Forms.open = async function (container, form, opts = {}) {
     const needs = form.fields.some(f => f.type === 'person' || f.type === 'record');
     const options = needs ? await FB.api.get(`/forms/${form.id}/options`) : {};
@@ -59,7 +73,9 @@
       const attr = (k, x) => (x !== '' && x != null ? `${k}="${esc(x)}"` : '');
       let input;
       switch (f.type) {
-        case 'heading': return `<div class="ff-heading" data-key="${esc(f.key)}"><h3>${esc(f.label)}</h3>${help}</div>`;
+        case 'heading': if (f.show === 'text') return `<div class="ff-info" data-key="${esc(f.key)}">${f.label ? `<h4>${esc(f.label)}</h4>` : ''}<p>${FB.ui.richText(f.text || '')}</p></div>`;
+          if (f.show === 'file') return `<div class="ff-media" data-key="${esc(f.key)}">${f.label ? `<h4>${esc(f.label)}</h4>` : ''}<div data-doc="${esc(f.documentId || '')}" class="ff-media-body muted small">${f.documentId ? 'Loading…' : 'No file chosen.'}</div>${help}</div>`;
+          return `<div class="ff-heading" data-key="${esc(f.key)}"><h3>${esc(f.label)}</h3>${help}</div>`;
         case 'textarea': input = `<textarea id="${id}" name="${esc(f.key)}" rows="3" ${dis} ${attr('maxlength', f.maxLength)} placeholder="${esc(f.placeholder || '')}">${esc(v ?? '')}</textarea>`; break;
         case 'number': input = `<input id="${id}" name="${esc(f.key)}" type="number" step="any" ${attr('min', f.min)} ${attr('max', f.max)} value="${esc(v ?? '')}" ${dis}>`; break;
         case 'email': case 'date': case 'text': input = `<input id="${id}" name="${esc(f.key)}" type="${f.type}" value="${esc(v ?? '')}" ${dis} placeholder="${esc(f.placeholder || '')}" ${f.type !== 'date' ? attr('maxlength', f.maxLength) : ''}>`; break;
@@ -167,6 +183,7 @@
     }
 
     container.appendChild(root);
+    resolveMedia(root);
     read(); refresh();
     return { root, validate, input };
   };
@@ -193,16 +210,17 @@
 
   // ---------------------------------------------------------------- builder
   function newField(type, fields) {
-    const base = type === 'heading' ? 'section' : type;
+    const base = type === 'heading' ? 'section' : type === 'info' ? 'text_block' : type === 'media' ? 'shown_file' : type;
     let key = base, n = 2;
     while (fields.some(f => f.key === key)) key = base + '_' + n++;
-    const f = { key, label: TYPES[type].label, type, required: false };
+    const f = type === 'info' ? { key, label: '', type: 'heading', show: 'text', text: '' } : type === 'media' ? { key, label: '', type: 'heading', show: 'file', documentId: null } : { key, label: TYPES[type].label, type, required: false };
     if (type === 'select' || type === 'radio') f.options = ['Option A', 'Option B'];
     if (type === 'calc') f.formula = '';
     return f;
   }
 
   Forms.builder = async function (main, formId) {
+    try { window.__docList = await FB.api.get('/documents'); } catch (e) { window.__docList = []; }
     const { form, others, usedIn, usedByForms, usedInDash } = await FB.api.get('/admin/forms/' + formId);
     form.checks = form.checks || [];
     form.access = form.access || {};
@@ -320,7 +338,7 @@
     function drawList() {
       const list = $('#fList');
       list.innerHTML = form.fields.map((f, i) => `<li class="${i === sel ? 'sel' : ''}" data-i="${i}">
-        <span class="pal-ico">${TYPES[f.type] ? TYPES[f.type].icon : '?'}</span>
+        <span class="pal-ico">${TYPES[uiType(f)] ? TYPES[uiType(f)].icon : '?'}</span>
         <span class="fl-label">${esc(f.label)}<small>${esc(f.key)}${f.required ? ' · required' : ''}${f.visibleIf ? ' · conditional' : ''}${f.validate ? ' · rule' : ''}</small></span>
         <span class="fl-actions"><button class="icon-btn" data-up="${i}" title="Move up">↑</button><button class="icon-btn" data-down="${i}" title="Move down">↓</button><button class="icon-btn danger" data-del="${i}" title="Delete">×</button></span></li>`).join('') ||
         '<li class="muted empty">Add fields from the left.</li>';
@@ -340,8 +358,8 @@
       box.innerHTML = `<div class="props"><h4>Field settings</h4>
         <label>Label<input data-p="label" value="${esc(f.label)}"></label>
         <label>Key <small class="muted">(name in SQL &amp; formulas${savedKeys.has(f.key) ? '; fixed once saved' : ''})</small><input data-p="key" class="mono" value="${esc(f.key)}" ${savedKeys.has(f.key) ? 'readonly title="A saved field keeps its key: data and rules refer to it. Remove the field and add a new one to change it."' : ''}></label>
-        <label>Type<select data-p="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${k === f.type ? 'selected' : ''}>${t.label}</option>`).join('')}</select></label>
-        ${f.type === 'heading' ? '' : `<div class="row2"><label class="check"><input type="checkbox" data-p="required" ${f.required ? 'checked' : ''}><span>Required</span></label>
+        <label>Type<select data-p="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${k === uiType(f) ? 'selected' : ''}>${t.label}</option>`).join('')}</select></label>
+        ${f.type === 'heading' && f.show === 'text' ? `<label>Text <small class="muted">(**bold** works)</small><textarea data-p="text" rows="6">${esc(f.text || '')}</textarea></label>` : ''}${f.type === 'heading' && f.show === 'file' ? `<label>File from the Files library<select data-p="documentId"><option value="">– choose a file –</option>${(window.__docList || []).map(d => `<option value="${d.id}" ${String(f.documentId) === String(d.id) ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label><p class="hint">Images are shown in the form, other files as a button. The reader always gets the current published version. Upload files first under Files.</p>` : ''}${f.type === 'heading' ? '' : `<div class="row2"><label class="check"><input type="checkbox" data-p="required" ${f.required ? 'checked' : ''}><span>Required</span></label>
           <label class="check"><input type="checkbox" data-p="width" ${f.width === 'half' ? 'checked' : ''}><span>Half width</span></label></div>`}
         ${f.type === 'select' || f.type === 'radio' ? `<label>Options <small class="muted">(one per line)</small><textarea data-p="options" rows="4">${esc((f.options || []).join('\n'))}</textarea></label>` : ''}
         ${f.type === 'number' ? `<div class="row2"><label>Min<input type="number" data-p="min" value="${esc(f.min ?? '')}"></label><label>Max<input type="number" data-p="max" value="${esc(f.max ?? '')}"></label></div>
@@ -384,7 +402,9 @@
           else if (p === 'recordForm') v = inp.value ? Number(inp.value) : null;
           else if (p === 'key') v = inp.value.trim();
           else if (p === 'prefill') v = inp.value === 'yes' ? true : inp.value === 'no' ? false : undefined;
-          f[p] = v;
+          if (p === 'type') { f.type = v === 'info' || v === 'media' || v === 'heading' ? 'heading' : v; if (v === 'info') { f.show = 'text'; f.text = f.text || ''; } else if (v === 'media') { f.show = 'file'; } else delete f.show; }
+          else if (p === 'documentId') f.documentId = v ? Number(v) : null;
+          else f[p] = v;
           if (p === 'type' && (v === 'select' || v === 'radio') && !f.options) f.options = ['Option A', 'Option B'];
           if (p === 'type' || p === 'recordForm') drawProps();
           if (['formula', 'visibleIf', 'default', 'validate', 'minDate', 'maxDate'].includes(p)) $('#exprErr', box).textContent = v ? (FB.expr.check(v) || '') : '';

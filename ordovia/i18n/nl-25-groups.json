@@ -1,0 +1,19 @@
+{
+"This is true when": "Dit klopt als",
+"None of these are true:": "Geen van deze klopt:",
+"all of these": "al deze regels kloppen",
+"any of these": "minstens één van deze klopt",
+"turn around (NOT)": "omdraaien (NIET)",
+"+ Add another rule": "+ Nog een regel toevoegen",
+"+ Add a rule": "+ Regel toevoegen",
+"+ Add a group": "+ Groep toevoegen",
+"Remove this group": "Deze groep verwijderen",
+"All or any": "Alle of één",
+"Edit as formula": "Bewerk als formule",
+"Show as blocks": "Toon als blokken",
+"This rule is written as a formula:": "Deze regel is als formule geschreven:",
+"This formula is too free-form to show as blocks. It stays a formula.": "Deze formule is te vrij om als blokken te tonen. Ze blijft een formule.",
+"Formula:": "Formule:",
+"The same rule as a formula": "Dezelfde regel als formule",
+"Save record": "Record opslaan"
+}

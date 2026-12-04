@@ -825,3 +825,25 @@ tr[draggable="true"] { cursor: grab; }
 @media (max-width: 800px) { #brandName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .topbar .brand { max-width: 45%; } .topbar #who { display: none; } }
 .filters select, .filters input { max-width: 100%; box-sizing: border-box; }
 @media (max-width: 800px) { .filters select { width: 100%; flex-basis: 100%; text-overflow: ellipsis; } }
+
+/* decision routes: "If … then go to …", top to bottom, then "Otherwise" */
+.routes { list-style: none; margin: 0 0 8px; padding: 0; counter-reset: route; }
+.route { border: 1px solid var(--border-strong); background: var(--surface); padding: 8px 10px; margin-bottom: 8px; border-left: 4px solid var(--primary); }
+.route.otherwise { border-left-color: var(--muted); background: var(--surface-2); }
+.route-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.route-move { display: flex; gap: 2px; } .route-to { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; } .route-to select { flex: 1 1 140px; min-width: 0; }
+
+/* things a form shows without asking anything: a text block and a file or image */
+.ff-info, .ff-media { grid-column: 1 / -1; padding: 10px 14px; background: var(--surface-2); border-left: 4px solid var(--primary); margin: 4px 0; }
+.ff-info h4, .ff-media h4 { margin: 0 0 4px; } .ff-info p { margin: 0; line-height: 1.5; }
+.ff-media img { max-width: 100%; max-height: 420px; display: block; border: 1px solid var(--border); }
+p.kind-strip { display: block; }
+
+/* rule builder groups: all of / any of, nested */
+.cond-group { border: 1px solid var(--border-strong); border-left: 4px solid var(--primary); padding: 8px; margin: 6px 0; background: var(--surface); }
+.cond-group.top { border: 0; border-left: 0; padding: 0; margin: 0; background: none; }
+.cond-group.neg { border-left-color: #c0392b; }
+.cond-ghead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-weight: 600; }
+.cond-ghead select { width: auto; margin: 0; } .cond-ghead .check { font-weight: 400; margin-left: auto; } .cond-ghead .icon-btn { margin-left: 4px; }
+.cond-group .cond-group { margin-left: 10px; }
+.cond-formula code { word-break: break-word; }

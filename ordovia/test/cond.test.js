@@ -41,3 +41,20 @@ test('the formulas the builder writes evaluate correctly', () => {
 test('incomplete parts are skipped', () => {
   assert.equal(C.toExpr([{ key: 'days', op: 'gt', value: '' }], 'and'), '');
 });
+
+test('groups: all/any nested, with NOT, read and written as ordinary formulas', () => {
+  const rt = (f, out) => { const g = C.parseTree(f); assert.ok(g, f); assert.equal(C.toExprTree(g), out || f); return g; };
+  rt('days > 3 and type != "Sick"');
+  rt('a == 1 or b == 2');
+  const g = rt('a == 1 and (b == 2 or c == 3)');
+  assert.equal(g.joiner, 'and'); assert.equal(g.items[1].joiner, 'or');
+  rt('a == 1 and b == 2 or c == 3', '(a == 1 and b == 2) or c == 3'.replace(/^\((.*)\) or/, '(a == 1 and b == 2) or'));
+  const n = rt('NOT(a == 1 or b == 2)'); assert.equal(n.not, true);
+  rt('NOT(approved) and (x > 1 or ISEMPTY(y))');
+  assert.equal(C.parseTree('ROUND(total) > 3'), null, 'free-form formulas stay formulas');
+  assert.equal(C.parseTree('').items.length, 0);
+  // and still means what the formula engine says
+  const expr = C.toExprTree(C.parseTree('a == 1 and (b == 2 or c == 3)'));
+  assert.equal(FB.expr.truthy(FB.expr.evaluate(expr, { a: 1, b: 0, c: 3 })), true);
+  assert.equal(FB.expr.truthy(FB.expr.evaluate(expr, { a: 0, b: 2, c: 3 })), false);
+});

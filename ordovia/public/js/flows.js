@@ -239,6 +239,29 @@
 
     // ---- properties panel ----
     /** The fields a rule on an arrow can look at: everything the forms of this process collect, the object it works on, calculations, and who started it. */
+    /** The routes of a decision as a list: "If … go to …", in the order they are checked, then "Otherwise". No need to select arrows. */
+    function mountRoutes(n, host) {
+      const outs = () => g.edges.filter(e => e.from === n.id), mine = new Set(), isRule = (e) => e.condition || mine.has(e.id);
+      const targets = () => g.nodes.filter(x => x.type !== 'start' && x.id !== n.id);
+      const pick = (e) => `<select data-to="${esc(e.id)}" aria-label="Go to"><option value="">– go to… –</option>${targets().map(x => `<option value="${esc(x.id)}" ${x.id === e.to ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+      const draw2 = () => {
+        const all = outs(), cond = all.filter(isRule), other = all.filter(e => !isRule(e));
+        host.innerHTML = `<ol class="routes">${cond.map((e, i) => `<li class="route" data-r="${esc(e.id)}"><div class="route-head"><b>If</b><span class="route-move"><button type="button" class="icon-btn" data-up="${esc(e.id)}" ${i ? '' : 'disabled'} title="Check this one earlier" aria-label="Move up">↑</button><button type="button" class="icon-btn" data-down="${esc(e.id)}" ${i < cond.length - 1 ? '' : 'disabled'} title="Check this one later" aria-label="Move down">↓</button><button type="button" class="icon-btn danger" data-rm="${esc(e.id)}" title="Remove this route" aria-label="Remove route">×</button></span></div>
+          <div data-cond="${esc(e.id)}"></div><div class="route-to"><b>then go to</b> ${pick(e)}</div></li>`).join('')}</ol>
+          <div class="route otherwise"><div class="route-head"><b>Otherwise</b> <span class="small muted">(when none of the above fits)</span></div>
+          ${other.map(e => `<div class="route-to"><b>go to</b> ${pick(e)} ${other.length > 1 ? `<button type="button" class="icon-btn danger" data-rm="${esc(e.id)}" aria-label="Remove route">×</button>` : ''}</div>`).join('') || '<div class="route-to"><button type="button" class="btn small" data-addother>+ Choose where it goes otherwise</button></div>'}
+          ${other.length > 1 ? '<p class="err">Only one “Otherwise” is possible. Give the others a rule or remove them.</p>' : ''}</div>
+          <button type="button" class="btn small" data-addroute>+ Add a route</button>${all.length ? '' : '<p class="small muted">No routes yet. You can also draw arrows from this step on the canvas.</p>'}`;
+        cond.forEach(e => FB.cond.render($(`[data-cond="${e.id}"]`, host), { expr: e.condition || '', fields: ruleFields(), empty: 'Choose a rule: when should this route be taken?', onChange: (x) => { e.condition = x || ''; if (!x) delete e.condition; touch(); draw(); } }));
+        $$('[data-to]', host).forEach(sel => sel.onchange = () => { const e = g.edges.find(x => x.id === sel.dataset.to); if (!sel.value) return; e.to = sel.value; touch(); draw(); draw2(); });
+        $$('[data-rm]', host).forEach(b => b.onclick = () => { g.edges = g.edges.filter(x => x.id !== b.dataset.rm); touch(); draw(); draw2(); });
+        const swap = (id, d) => { const c = outs().filter(isRule), i = c.findIndex(e => e.id === id), j = i + d; if (i < 0 || j < 0 || j >= c.length) return; const a = g.edges.indexOf(c[i]), b = g.edges.indexOf(c[j]); [g.edges[a], g.edges[b]] = [g.edges[b], g.edges[a]]; touch(); draw2(); };
+        $$('[data-up]', host).forEach(b => b.onclick = () => swap(b.dataset.up, -1)); $$('[data-down]', host).forEach(b => b.onclick = () => swap(b.dataset.down, 1));
+        const add = (conditional) => { const t = targets().find(x => !outs().some(o => o.to === x.id)) || targets()[0]; if (!t) { toast('Add another step first', 'warn'); return; } const id = uid('e'); g.edges.push({ id, from: n.id, to: t.id, label: '' }); if (conditional) mine.add(id); touch(); draw(); draw2(); };
+        $('[data-addroute]', host).onclick = () => add(true); const ao = $('[data-addother]', host); if (ao) ao.onclick = () => add(false);
+      };
+      draw2();
+    }
     function ruleFields() {
       const out = new Map(), formsUsed = [];
       const add = (key, label, type, options) => { if (!out.has(key)) out.set(key, { key, label, type, options }); };
@@ -371,7 +394,7 @@
         ${n.type === 'webhook' ? `<label>URL <small class="muted">(https://…)</small><input data-n="url" class="mono" value="${esc(n.url || '')}" placeholder="https://hooks.example.com/…"></label>
           <label>Data to send <small class="muted">(name = formula, empty = all variables)</small><textarea data-n="mapping" rows="4" class="mono" placeholder='text = "New order: " & item'>${esc(n.mapping || '')}</textarea></label>` : ''}
         ${n.type === 'wait' ? `<label>Wait for<span class="row2"><input type="number" min="1" data-n="waitAmount" value="${esc(n.waitAmount || 1)}"><select data-n="waitUnit"><option value="days" ${n.waitUnit !== 'hours' ? 'selected' : ''}>days</option><option value="hours" ${n.waitUnit === 'hours' ? 'selected' : ''}>hours</option></select></span></label><p class="hint">The case continues by itself when the time is over. Waiting times are checked every hour.</p>` : ''}
-        ${n.type === 'decision' ? '<p class="hint">Select the arrows leaving this decision to set their conditions.</p>' : ''}
+        ${n.type === 'decision' ? '<h4>Where does it go next?</h4><p class="hint">Ordovia checks the routes from top to bottom. The first one that fits is taken; if none fits, the case takes “Otherwise”.</p><div id="routes"></div>' : ''}
         ${n.type === 'end' ? `<p class="hint">The name of this End becomes the <code>outcome</code> of the process.</p>
           <label class="check"><input type="checkbox" id="enNotify" ${n.notifyUrl !== undefined ? 'checked' : ''}><span>Send a notification when a case ends here</span></label>
           ${n.notifyUrl !== undefined ? `<label>Address <small class="muted">(https; a Teams workflow, Power Automate “When an HTTP request is received”, or any system)</small><input data-n="notifyUrl" class="mono" value="${esc(n.notifyUrl || '')}" placeholder="https://…"></label>
@@ -381,6 +404,7 @@
         ${['task', 'decision', 'action', 'record', 'webhook'].includes(n.type) ? '<h4>Links at this step</h4><p class="hint">Norms (with the chapter), documents, photos, objects or other processes this step needs. Save a new step before linking it.</p><div id="stepLinks"></div>' : ''}
         ${n.type !== 'start' ? '<button class="btn danger small" id="delSel">Delete step</button>' : '<p class="hint">Click the background to edit who can start this process and its title.</p>'}
         <div class="err" id="nErr"></div>${varsHint()}`;
+      if (n.type === 'decision') mountRoutes(n, $('#routes', box));
       $$('[data-n]', box).forEach(inp => inp.addEventListener(inp.tagName === 'SELECT' ? 'change' : 'input', () => {
         const p = inp.dataset.n;
         if (p === 'formId') delete n.fields;

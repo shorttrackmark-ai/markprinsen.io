@@ -1529,7 +1529,7 @@ const publicFlow = async (c, token) => {
   for (const f of rows) { const st = startNode(parse(f.graph, { nodes: [] })); if (st && st.publicEnabled && st.publicToken === token) return { flow: f, start: st }; }
   throw new HttpError(404, 'This form does not exist or is closed');
 };
-const cleanFormForPublic = (f) => ({ name: f.name, description: f.description || '', fields: f.fields.map(x => ({ key: x.key, label: x.label, type: x.type, required: !!x.required, options: x.options, placeholder: x.placeholder, help: x.help, default: x.default, formula: x.formula, visibleIf: x.visibleIf, min: x.min, max: x.max, validate: x.validate, validateMsg: x.validateMsg })), checks: [] });
+const cleanFormForPublic = (f) => ({ name: f.name, description: f.description || '', fields: f.fields.map(x => ({ key: x.key, label: x.label, type: x.type, required: !!x.required, options: x.options, placeholder: x.placeholder, help: x.help, default: x.default, formula: x.formula, visibleIf: x.visibleIf, min: x.min, max: x.max, validate: x.validate, validateMsg: x.validateMsg, show: x.show, text: x.text })), checks: [] });
 route('GET', '/api/public/request/:token', async (c, { token }) => {
   const { flow, start } = await publicFlow(c, token);
   const form0 = (await c.formsMap()).get(Number(start.formId)), form = form0 && stepForm(form0, start);
