@@ -17,20 +17,16 @@
     const inMore = ['/admin/api', '/admin/activity', '/admin/sql'].some(p => path.startsWith(p));
     $('#nav').innerHTML = `<div class="nav-group">
       ${link('#/', '▤', 'My tasks', null, m.openTasks)}
-      ${link('#/processes', '⟳', 'Cases', '/processes')}
-      ${link('#/handbook', '❖', 'Handbook', '/handbook')}
+      ${link('#/processes', '⟳', 'Processes', '/processes|/handbook|/cases|/admin/flows|/admin/templates|/admin/ai')}
       ${link('#/data', '▦', 'Data', '/data|/objects')}
-      ${link('#/documents', '❏', 'Documents', '/documents')}
-      ${link('#/dashboards', '▣', 'Dashboards', '/dashboards')}
-      ${link('#/areas', '◫', 'Areas', '/area')}</div>
-      ${FB.isAdmin() ? `<div class="nav-title">Build</div><div class="nav-group">
-      ${link('#/admin/flows', '⇄', 'Flows', '/admin/flows')}
+      ${link('#/documents', '❏', 'Files', '/documents')}
+      ${link('#/dashboards', '▣', 'Dashboard', '/dashboards')}</div>
+      ${FB.isAdmin() ? `<div class="nav-title">Management</div><div class="nav-group">
       ${link('#/admin/forms', '☰', 'Forms', '/admin/forms')}
-      ${link('#/admin/templates', '❏', 'Templates', '/admin/templates|/admin/ai')}
-      ${link('#/admin/people', '☺', 'People &amp; tags', '/admin/people')}</div>
-      <div class="nav-title">Control</div><div class="nav-group">
+      ${link('#/admin/areas', '◫', 'Departments', '/admin/areas|/areas|/area/')}
+      ${link('#/admin/people', '☺', 'People &amp; roles', '/admin/people')}
       ${link('#/admin/health', '✚', 'Health', '/admin/health', healthBadge())}
-      ${link('#/admin/settings', '⚙', 'Settings')}
+      ${link('#/admin/settings', '⚙', 'Settings', '/admin/settings')}
       ${FB.state.settings.billing ? link('#/admin/billing', '€', 'Plan &amp; billing', '/admin/billing') : ''}
       <details class="nav-more" ${inMore ? 'open' : ''}><summary>More</summary>
       ${link('#/admin/api', '⇌', 'API & web forms', '/admin/api')}
@@ -152,32 +148,29 @@
     const late = h.tasks.filter(t => t.overdue).length;
     main.innerHTML = `<div class="page"><div class="page-head"><div><h1>Hi ${esc(u.name.split(' ')[0])}</h1>
       <p class="muted">${h.tasks.length ? `You have <b>${h.tasks.length}</b> task${h.tasks.length === 1 ? '' : 's'} waiting${late ? `, <span class="danger-text">${late} overdue</span>` : ''}.` : 'Nothing is waiting for you.'}</p>${away ? `<p class="small away-note">You are marked as away until <b>${esc(u.away_until)}</b>. ${esc(deputy)} covers your tasks.</p>` : ''}</div><div class="actions"><button class="btn small" id="awayBtn">${away ? 'Change absence' : 'I\'m away…'}</button></div></div>
-      ${FB.isAdmin() && !h.flows.length ? `<section class="card getting-started"><h2>Let's set up your first process</h2>
-        <ol class="gs-steps"><li><b>Departments.</b> Group everything by who it belongs to. <button class="btn small" id="gsAreas">Add typical departments</button> <a class="btn small ghost" href="#/admin/areas">Or create your own</a></li>
-        <li><b>People.</b> Add your colleagues and give them tags (department, function) so tasks reach the right person. <a class="btn small" href="#/admin/people">Add people</a></li>
-        <li><b>A process.</b> Draw the steps, say who does each one and what they fill in. <a class="btn small primary" href="#/admin/flows">Build a process</a> <a class="btn small" href="#/admin/ai">Describe it to an AI</a> <a class="btn small" href="#/admin/templates">Start from a template</a></li></ol>
-        ${FB.state.settings.canTryExample ? '<p class="small muted">Rather look around first? Use <b>Try the example</b> on the sign-in screen: a company with working processes.</p>' : ''}</section>` : ''}
-      <section><h2>Your tasks <span class="count">${h.tasks.length}</span></h2>
+      ${FB.isAdmin() && !h.flows.length ? '<div id="firstProc"></div>' : ''}
+      ${FB.isAdmin() && !h.flows.length && !h.tasks.length ? '' : `<section><h2>Your tasks <span class="count">${h.tasks.length}</span></h2>
       ${h.tasks.length ? `<div class="task-list">${h.tasks.map(t => `<a class="card task-row ${t.overdue ? 'overdue' : ''}" href="#/task/${t.id}">
         <div><b>${esc(t.name)}</b>${t.escalated ? ' <span class="status s-stuck">overdue – handed to you</span>' : ''}<div class="muted small">${esc(t.process)}</div></div>
         <div class="right small">${t.due_at ? `<span class="${t.overdue ? 'danger-text' : 'muted'}">${esc(dueText(t.due_at))}</span>` : `<span class="muted">${esc(fmtDate(t.created_at))}</span>`}</div></a>`).join('')}</div>`
         : '<div class="empty-state card"><p>All done. New tasks show up here the moment a process needs you.</p></div>'}</section>
       <section><h2>Start a process</h2>${h.flows.length > 6 ? '<div class="filters"><input type="search" id="stQ" placeholder="Find a process…"></div>' : ''}<div id="stList"></div></section>
-      <section><h2>Your recent cases</h2><div id="mineList"></div></section></div>`;
+      <section><h2>Your recent cases</h2><div id="mineList"></div></section>`}</div>`;
     const drawStart = (q) => {
+      if (!$('#stList', main)) return;
       const shown = h.flows.filter(f => !q || (f.name + ' ' + (f.description || '')).toLowerCase().includes(q.toLowerCase()));
       $('#stList', main).innerHTML = FB.org.group(shown, f => f.area_id).map(g => `<div class="start-area">${g.area ? `<div class="start-area-head"><a href="#/area/${g.area.id}">${FB.org.chip(g.area.id)}</a></div>` : ''}<div class="start-grid">${g.items.map(f => `<button class="card start-card" data-start="${f.id}"><b>${esc(f.name)} ${FB.org.status(f.status)}</b><span class="muted small">${esc(f.description || '')}</span></button>`).join('')}</div></div>`).join('') || (q ? '<p class="muted">No process matches.</p>' : '<p class="muted">No process to start yet.</p>');
       $$('[data-start]', main).forEach(b => b.onclick = () => FB.org.start(h.flows.find(f => f.id === Number(b.dataset.start)), b));
     };
     drawStart('');
+    if ($('#firstProc', main)) FB.firstProcess($('#firstProc', main));
     $('#awayBtn', main).onclick = () => FB.awayModal();
     const stq = $('#stQ', main); if (stq) stq.oninput = () => drawStart(stq.value);
-    FB.org.register($('#mineList', main), h.mine, [
+    if ($('#mineList', main)) FB.org.register($('#mineList', main), h.mine, [
       { label: 'Case', cell: c => `<a href="#/processes/${c.id}"><b>${esc(c.title)}</b></a>`, sort: c => c.title.toLowerCase() },
       { label: 'Status', cell: c => `<span class="status s-${esc(c.status)}">${esc(c.status)}</span>${c.outcome ? ' ' + esc(c.outcome) : ''}`, sort: c => c.status },
       { label: 'Started', cell: c => esc(fmtDate(c.created_at).slice(0, 10)), sort: c => c.created_at },
     ], { href: c => '#/processes/' + c.id, empty: 'None yet.', one: 'case', many: 'cases' });
-    const gsA = $('#gsAreas', main); if (gsA) gsA.onclick = async () => { try { await api.post('/admin/areas/starter'); await FB.loadMeta(); toast('Departments added', 'ok'); FB.render(); } catch (e) { toast(e.message, 'error'); } };
     clickableRows(main);
   });
   function clickableRows(root) { $$('tr[data-href]', root).forEach(r => r.onclick = () => FB.go(r.dataset.href)); }
@@ -229,34 +222,13 @@
   });
 
   // ---------------- processes ----------------
-  FB.route('/processes', async (main) => {
-    const status = FB.query().get('status') || '';
-    const rows = await api.get('/instances' + (status ? '?status=' + encodeURIComponent(status) : ''));
-    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>Cases</h1><p class="muted">Every time someone starts a process, a case is created. Here you can follow each one.</p></div>
-      <div class="seg">${['', 'running', 'done', 'stuck'].map(s => `<button class="${s === status ? 'on' : ''}" data-s="${s}">${s || 'all'}</button>`).join('')}</div></div>
-      <div class="filters"><input type="search" id="csQ" placeholder="Search cases…"></div><div id="csList"></div></div>`;
-    const dur = (h) => (h == null ? '–' : h < 1 ? '< 1 h' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' days');
-    const draw = (q) => FB.org.register($('#csList', main), rows.filter(r => !q || [r.title, r.flow, r.outcome, r.started_by, r.status].join(' ').toLowerCase().includes(q.toLowerCase())), [
-      { label: 'Case', cell: r => `<a href="#/processes/${r.id}"><b>${esc(r.title)}</b></a>`, sort: r => r.title.toLowerCase() },
-      { label: 'Process', cell: r => esc(r.flow), sort: r => r.flow },
-      { label: 'Status', cell: r => `<span class="status s-${esc(r.status)}">${esc(r.status)}</span>`, sort: r => r.status },
-      { label: 'Outcome', cell: r => esc(r.outcome || '–'), sort: r => r.outcome || '' },
-      { label: 'Started by', cell: r => esc(r.started_by || '–'), sort: r => r.started_by || '' },
-      { label: 'Started', cell: r => esc(fmtDate(r.created_at)), sort: r => r.created_at },
-      { label: 'Duration', cell: r => dur(r.hours), sort: r => (r.hours == null ? -1 : r.hours), cls: 'num' },
-    ], { href: r => '#/processes/' + r.id, empty: 'No cases yet. Start a process from My tasks.', one: 'case', many: 'cases', total: rows.length });
-    draw('');
-    $('#csQ', main).oninput = (e) => draw(e.target.value);
-    $$('[data-s]', main).forEach(b => b.onclick = () => { location.hash = '#/processes' + (b.dataset.s ? '?status=' + b.dataset.s : ''); });
-  });
-
   FB.route('/processes/:id', async (main, { id }) => {
     const d = await api.get('/instances/' + Number(id));
     const inst = d.instance;
     const done = new Set(d.tasks.filter(t => t.status === 'done').map(t => t.node_id));
     const waiting = (d.timers || []).filter(t => !t.fired_at);
     const open = new Set(d.tasks.filter(t => t.status === 'open').map(t => t.node_id).concat(waiting.map(t => t.node_id)));
-    main.innerHTML = `<div class="page"><div class="page-head"><div><a class="crumb" href="#/processes">← Cases</a><h1>${esc(inst.title)}</h1>
+    main.innerHTML = `<div class="page"><div class="page-head"><div><a class="crumb" href="#/cases">← Cases</a><h1>${esc(inst.title)}</h1>
       <p class="muted">${esc(inst.flow)}${d.subject ? ` · about <a href="#/objects/${d.subject.formId}/${d.subject.id}">${esc(d.subject.form)}: ${esc(d.subject.label)}</a>` : ''} · started by ${esc(inst.started_by || '?')} · ${esc(fmtDate(inst.created_at))}</p></div>
       <div class="actions"><span class="status s-${esc(inst.status)}">${esc(inst.status)}${inst.outcome ? ' · ' + esc(inst.outcome) : ''}</span>
       <a class="btn small" href="#/processes/${inst.id}/report">Report</a>${FB.isAdmin() ? '<button class="btn danger ghost small" id="pDel">Delete</button>' : ''}</div></div>
@@ -265,37 +237,16 @@
         <details><summary>Process variables</summary><pre class="code small">${esc(JSON.stringify(d.vars, null, 2))}</pre></details></div>
       <div><h3>Timeline</h3><ol class="timeline">${d.events.map(e => `<li><span class="muted small">${esc(fmtDate(e.created_at))}</span>${esc(e.message)}</li>`).join('')}</ol></div></div></div>`;
     const del = $('#pDel', main);
-    if (del) del.onclick = async () => { if (confirm('Delete this process and its tasks?')) { await api.del('/instances/' + inst.id); refreshBadge(); FB.go('#/processes'); } };
+    if (del) del.onclick = async () => { if (confirm('Delete this process and its tasks?')) { await api.del('/instances/' + inst.id); refreshBadge(); FB.go('#/cases'); } };
   });
 
   // ---------------- handbook ----------------
-  FB.route('/handbook', async (main) => {
-    const list = await api.get('/handbook');
-    const st = { q: '', area: '', status: 'live' };
-    main.innerHTML = `<div class="page"><div class="page-head"><div><h1>Process handbook</h1><p class="muted">How we work: every process with its purpose, owner, steps and work instructions – always in sync with what actually runs.</p></div></div>
-      <div id="hbFilters"></div><div id="hbList"></div></div>`;
-    const draw = () => {
-      const shown = list.filter(f => FB.org.match(f, st, [f.name, f.description, f.doc.purpose, f.owner].join(' ')));
-      FB.org.register($('#hbList', main), shown, [
-        { label: 'Process', cell: f => `<a href="#/handbook/${f.id}"><b>${esc(f.name)}</b></a> ${FB.org.status(f.status)}`, sort: f => f.name.toLowerCase() },
-        { label: 'Area', cell: FB.org.cell.areaChip, sort: f => FB.org.areaName(f.area_id) },
-        { label: 'Purpose', cell: f => `<span class="clip">${esc(f.doc.purpose || f.description || '')}</span>`, cls: 'wide', sort: f => f.doc.purpose || f.description || '' },
-        { label: 'Owner', cell: FB.org.cell.person, sort: f => f.owner || '' },
-        { label: 'Steps', cell: f => f.steps, sort: f => f.steps, cls: 'num' },
-        { label: 'Version', cell: f => 'v' + f.version, sort: f => f.version, cls: 'num' },
-        { label: 'Next review', cell: FB.org.cell.review, sort: f => f.reviewDue || '9999' },
-      ], { href: f => '#/handbook/' + f.id, empty: 'No processes match.', one: 'process', many: 'processes', total: list.length });
-    };
-    FB.org.filters($('#hbFilters', main), st, { status: FB.isAdmin(), placeholder: 'Search processes…' }, draw);
-    draw();
-  });
-
   FB.route('/handbook/:id', async (main, { id }) => {
     const h = await api.get('/handbook/' + Number(id));
     const order = orderSteps(h.graph);
     const steps = order.map(nid => h.steps.find(s => s.id === nid)).filter(s => s && s.type !== 'start');
     const typeLabel = { task: 'Task', decision: 'Decision', action: 'Calculation', record: 'Record', webhook: 'Integration', end: 'End' };
-    main.innerHTML = `<div class="page handbook"><div class="page-head"><div><a class="crumb" href="#/handbook">← Handbook</a><h1>${esc(h.name)}</h1>
+    main.innerHTML = `<div class="page handbook"><div class="page-head"><div><a class="crumb" href="#/processes">← Processes</a><h1>${esc(h.name)}</h1>
       <p class="muted">${h.area ? `<a href="#/area/${h.area_id}">${esc(h.area)}</a> · ` : ''}Version ${h.version} · last changed ${esc(fmtDate(h.updated_at))}${h.stats && h.stats.runs ? ` · ${h.stats.runs} runs, avg. ${h.stats.avg_hours ?? '–'} h` : ''} ${FB.org.status(h.status)}</p>
       ${h.reviewDue ? `<p class="small ${h.overdue ? 'warn-text' : 'muted'}">${h.overdue ? '⚠ Review was due' : 'Next review'} ${esc(h.reviewDue)}${h.reviewedAt ? ` · last reviewed ${esc(fmtDate(h.reviewedAt).slice(0, 10))}` : ''}</p>` : ''}</div>
       <div class="actions">${h.canReview ? '<button class="btn" id="hbReview">Mark as reviewed</button>' : ''}${h.canReview ? `<a class="btn" href="#/handbook/${h.id}/insight">Performance</a>` : ''}<button class="btn" data-print>Print</button>${FB.isAdmin() ? `<a class="btn" href="#/admin/flows/${h.id}">Edit flow</a>` : ''}</div></div>
@@ -329,21 +280,19 @@
     await FB.loadMeta();
     const forms = FB.state.meta.forms;
     const st = { q: '', area: '', status: 'live', kind: 'data' };
-    main.innerHTML = `<div class="page"><div class="page-head"><div><h1>Data</h1><p class="muted">Everything people entered, in one place: registers (like suppliers or orders) and objects (like machines, each with its own page).</p></div></div><div id="dtFilters"></div><div id="dtList"></div></div>`;
+    main.innerHTML = `<div class="page"><div class="page-head"><div><h1>Data</h1><p class="muted">Every filled-in form, in one place and ordered by department: open a form to browse, filter and export what was entered (like suppliers or orders), or the objects (like machines, each with its own page).</p></div></div><div id="dtFilters"></div><div id="dtList"></div></div>`;
     const draw = () => {
       const shown = forms.filter(f => FB.org.match(f, st, f.name + ' ' + (f.description || '')) && (st.kind === 'all' || (st.kind === 'step' ? f.kind === 'step' : f.kind !== 'step')));
-      FB.org.register($('#dtList', main), shown, [
-        { label: 'Register', cell: f => `<a href="#/${f.is_class ? 'objects' : 'data'}/${f.id}"><b>${esc(f.name)}</b></a> ${f.is_class ? '<span class="tag">objects</span>' : ''} ${FB.org.status(f.status)}`, sort: f => f.name.toLowerCase() },
-        { label: 'Area', cell: FB.org.cell.areaChip, sort: f => FB.org.areaName(f.area_id) },
-        { label: 'Description', cell: f => `<span class="clip">${esc(f.description || '')}</span>`, cls: 'wide', sort: f => f.description || '' },
-        { label: 'You can see', cell: f => (f.canView ? 'All records' : 'Your records'), sort: f => (f.canView ? 0 : 1) },
-        { label: 'You can add', cell: f => (f.canAdd ? 'Yes' : '–'), sort: f => (f.canAdd ? 0 : 1) },
-      ], { href: f => '#/' + (f.is_class ? 'objects' : 'data') + '/' + f.id, empty: 'No forms match.', one: 'register', many: 'registers', total: forms.length });
+      const link = (f) => '#/' + (f.is_class ? 'objects' : 'data') + '/' + f.id;
+      $('#dtList', main).innerHTML = shown.length ? FB.org.group(shown, f => f.area_id).map(g => `<section class="area-block"><h2>${g.area ? `<a class="area-link" href="#/area/${g.area.id}">${FB.org.chip(g.area.id)}</a>` : '<span class="muted">No department</span>'} <span class="count">${g.items.length}</span></h2>
+        <div class="table-wrap"><table class="grid register"><thead><tr><th>Form</th><th>What it is for</th><th>You can see</th><th>You can add</th></tr></thead><tbody>${g.items.map(f => `<tr class="clickable" data-href="${link(f)}"><td><a href="${link(f)}"><b>${esc(f.name)}</b></a> ${f.is_class ? '<span class="tag">objects</span>' : ''} ${FB.org.status(f.status)}</td><td class="clip">${esc(f.description || '')}</td><td>${f.canView ? 'All records' : 'Your records'}</td><td>${f.canAdd ? 'Yes' : '–'}</td></tr>`).join('')}</tbody></table></div></section>`).join('')
+        : '<p class="muted register-empty">Nothing here yet. Filled-in forms show up here, per form, as soon as a process collects them.</p>';
+      $$('tr[data-href]', main).forEach(tr => tr.onclick = (e) => { if (!e.target.closest('a, button')) location.hash = tr.dataset.href; });
     };
     FB.org.filters($('#dtFilters', main), st, { status: FB.isAdmin(), placeholder: 'Search data…' }, draw);
-    {   // registers and objects first; forms that only exist as process steps one click away
+    {   // filled-in forms and objects first; forms that only exist as process steps one click away
       const kindSel = document.createElement('select'); kindSel.setAttribute('aria-label', 'Show');
-      kindSel.innerHTML = '<option value="data">Registers and objects</option><option value="step">Forms of processes</option><option value="all">Everything</option>';
+      kindSel.innerHTML = '<option value="data">Filled-in forms and objects</option><option value="step">Forms used only inside processes</option><option value="all">Everything</option>';
       kindSel.onchange = () => { st.kind = kindSel.value; draw(); }; $('.filters', main).appendChild(kindSel);
     }
     draw();
@@ -420,37 +369,7 @@
   FB.route('/admin/forms/:id', (main, { id }) => FB.forms.builder(main, Number(id)), { admin: true });
 
   // ---------------- admin: flows ----------------
-  FB.route('/admin/flows', async (main) => {
-    const flows = await api.get('/admin/flows');
-    const st = { q: '', area: '', status: 'live' };
-    main.innerHTML = `<div class="page"><div class="page-head"><h1>Flows</h1><div class="actions"><a class="btn" href="#/admin/templates">From a template</a><a class="btn" href="#/admin/ai">Describe with AI</a><button class="btn primary" id="nf">+ New flow</button></div></div><div id="flFilters"></div><div id="flList"></div></div>`;
-    const setStatus = async (id, status) => {
-      const full = await api.get('/admin/flows/' + id);
-      try { await api.put('/admin/flows/' + id, { name: full.name, description: full.description, graph: full.graph, doc: full.doc, status }); toast(status === 'archived' ? 'Archived' : 'Restored as draft', 'ok'); FB.render(); } catch (e) { toast(e.message, 'error'); }
-    };
-    const wire = () => {
-      $$('[data-archive]', main).forEach(b => b.onclick = () => { if (confirm('Archive this process? It disappears for everyone; running processes continue. You can restore it later.')) setStatus(b.dataset.archive, 'archived'); });
-      $$('[data-restore]', main).forEach(b => b.onclick = () => setStatus(b.dataset.restore, 'draft'));
-      $$('[data-del]', main).forEach(b => b.onclick = async () => { if (confirm('Delete this archived flow and ALL its process runs for good? This cannot be undone.')) { try { await api.del('/admin/flows/' + b.dataset.del); FB.render(); } catch (e) { toast(e.message, 'error'); } } });
-    };
-    const draw = () => {
-      const shown = flows.filter(f => FB.org.match(f, st, f.name + ' ' + (f.description || '')));
-      FB.org.register($('#flList', main), shown, [
-        { label: 'Process', cell: f => `<a href="#/admin/flows/${f.id}"><b>${esc(f.name)}</b></a> ${FB.org.status(f.status)}`, sort: f => f.name.toLowerCase() },
-        { label: 'Area', cell: FB.org.cell.areaChip, sort: f => FB.org.areaName(f.area_id) },
-        { label: 'Owner', cell: f => (f.owner_id ? esc(FB.org.personName(f.owner_id)) : '<span class="muted">none</span>'), sort: f => (f.owner_id ? FB.org.personName(f.owner_id) : '') },
-        { label: 'Steps', cell: f => f.steps, sort: f => f.steps, cls: 'num' },
-        { label: 'Version', cell: f => 'v' + f.version, sort: f => f.version, cls: 'num' },
-        { label: 'Runs', cell: f => `${f.runs}${f.running ? ` <span class="muted">(${f.running} running)</span>` : ''}`, sort: f => f.runs, cls: 'num' },
-        { label: 'Check', cell: f => (f.issues ? `<span class="warn-text">${f.issues} issue${f.issues === 1 ? '' : 's'}</span>` : '<span class="ok-text">ready</span>') + (f.overdue ? ' · <span class="warn-text">review due</span>' : ''), sort: f => f.issues || 0 },
-        { label: '', cls: 'actions-cell', cell: f => `<a class="btn small" href="#/admin/flows/${f.id}">Design</a> <a class="btn small" href="#/handbook/${f.id}">Handbook</a> ${f.status === 'archived' ? `<button class="btn small" data-restore="${f.id}">Restore</button> <button class="btn small danger ghost" data-del="${f.id}">Delete…</button>` : `<button class="btn small ghost" data-archive="${f.id}">Archive</button>`}`, sort: () => '' },
-      ], { empty: 'No flows match.', one: 'process', many: 'processes', total: flows.length, after: wire });
-      wire();
-    };
-    FB.org.filters($('#flFilters', main), st, { status: true, placeholder: 'Search flows…' }, draw);
-    draw();
-    $('#nf', main).onclick = () => FB.org.newItem('New process', { placeholder: 'e.g. Expense claim', area_id: st.area && st.area !== 'none' ? Number(st.area) : null }, async ({ name, area_id }) => { const r = await api.post('/admin/flows', { name, area_id }); FB.go('#/admin/flows/' + r.id); });
-  }, { admin: true });
+  // (the list of processes is the Processes page, see processes.js)
   FB.route('/admin/flows/:id', (main, { id }) => FB.flows.designer(main, Number(id)), { admin: true });
 
   // ---------------- admin: people ----------------

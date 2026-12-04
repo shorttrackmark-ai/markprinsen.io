@@ -63,7 +63,7 @@ console.log('status and error reports');
 r = await browser().get('/api/status'); ok(r.status === 200 && r.data.status === 'operational' && r.data.components.every(c => c.ok) && typeof r.data.errors_24h === 'number', 'the status page data says operational', r.data);
 r = await browser().post('/api/client-error', { page: '/processes/12?x=1', message: 'Cannot read properties of undefined' }); ok(r.status === 200, 'the browser can report a problem');
 r = await browser().get('/api/status'); ok(r.data.errors_24h >= 1, 'and it is counted');
-ok(!/\?x=1|12/.test(JSON.stringify(r.data)), 'without any content');
+ok(!/x=1|processes|undefined/.test(JSON.stringify(r.data)) && Object.keys(r.data).sort().join() === 'at,components,errors_1h,errors_24h,status', 'without any content: only counts');
 
 console.log('leaving');
 r = await A2.post('/api/admin/delete-company', { confirm: 'nope' }); ok(r.status === 400, 'deleting needs the company name typed');

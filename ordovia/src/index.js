@@ -818,7 +818,7 @@ route('POST', '/api/tasks/:id/complete', async (c, { id }) => {
 
 route('GET', '/api/instances', async (c) => {
   const status = c.url.searchParams.get('status') || '';
-  const rows = await all(c.db, `SELECT v.*, i.started_by AS started_by_id FROM v_instances v JOIN instances i ON i.id = v.id ${status ? 'WHERE v.status = ?' : ''} ORDER BY v.created_at DESC LIMIT 500`, ...(status ? [status] : []));
+  const rows = await all(c.db, `SELECT v.*, i.flow_id, i.started_by AS started_by_id FROM v_instances v JOIN instances i ON i.id = v.id ${status ? 'WHERE v.status = ?' : ''} ORDER BY v.created_at DESC LIMIT 500`, ...(status ? [status] : []));
   if (c.user.is_admin) return rows;
   const mineIds = new Set((await all(c.db, 'SELECT DISTINCT instance_id FROM tasks WHERE completed_by = ?', c.user.id)).map(r => r.instance_id));
   (await openTasksFor(c, c.user.id)).forEach(t => mineIds.add(t.instance_id));

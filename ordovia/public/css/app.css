@@ -747,3 +747,19 @@ table.register td a:hover { text-decoration: underline; }
 .help-list { padding-left: 20px; margin: 6px 0 12px; } .help-list li { margin: 5px 0; }
 
 .ms-btn { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; text-decoration: none; }
+
+/* order: tabs, department blocks, first process */
+.tabs { display: flex; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--border-strong); }
+.tabs a { padding: 8px 16px; text-decoration: none; color: var(--muted); border: 1px solid transparent; border-bottom: 0; margin-bottom: -1px; font-weight: 600; }
+.tabs a.on { color: var(--text); background: var(--surface); border-color: var(--border-strong); }
+.area-block { margin: 18px 0 8px; } .area-block > h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 0 0 6px; }
+.area-block .clip { max-width: 520px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.first-proc { padding: 18px 20px; } .first-proc h2 { margin-top: 0; }
+.first-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 14px 0; }
+.first-card { text-align: left; display: flex; flex-direction: column; gap: 4px; cursor: pointer; padding: 14px; font: inherit; }
+.first-card:hover { border-color: var(--primary); } .first-card b { color: var(--primary); }
+button.linklike { background: none; border: 0; padding: 0; color: var(--primary); text-decoration: underline; cursor: pointer; font: inherit; }
+.area-block table.grid { table-layout: fixed; width: 100%; }
+.area-block table.grid th:first-child, .area-block table.grid td:first-child { width: 44%; }
+.area-block table.grid th.num { width: 84px; }
+.area-block table.grid td:last-child { width: 170px; text-align: right; white-space: nowrap; }

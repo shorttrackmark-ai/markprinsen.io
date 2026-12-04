@@ -14,6 +14,7 @@
     $$('[data-tpl]', main).forEach(b => b.onclick = () => add(d, d.templates.find(t => t.id === b.dataset.tpl)));
   }, { admin: true });
 
+  FB.templates = { add: (d, t) => add(d, t) };
   function add(d, t) {
     const m = modal(t.name, `<p class="muted">${esc(t.summary)}</p>
       <label>Area <small class="muted">(who it belongs to; a new area is created if it does not exist)</small><input id="tpArea" list="tpAreas" value="${esc(t.area)}"><datalist id="tpAreas">${d.areas.map(a => `<option value="${esc(a)}">`).join('')}</datalist></label>
@@ -40,4 +41,25 @@
     $('#tpArea', root).oninput = () => { clearTimeout(timer); timer = setTimeout(preview, 300); };
     preview();
   }
+})();
+
+/* "Which process do you want to arrange first?" – what a new administrator sees instead of an empty app. */
+(function () {
+  'use strict';
+  const FB = window.FB, { esc, $, $$, toast } = FB.ui, api = FB.api;
+  const FIRST = ['leave', 'purchase', 'incident', 'onboarding', 'calibration', 'access'];
+  FB.firstProcess = async (host) => {
+    let d; try { d = await api.get('/admin/templates'); } catch (e) { return; }
+    const pick = FIRST.map(id => d.templates.find(t => t.id === id)).filter(Boolean);
+    const rest = d.templates.filter(t => !pick.includes(t));
+    const card = (t) => `<button type="button" class="card first-card" data-tpl="${esc(t.id)}"><b>${esc(t.name)}</b><span class="muted small">${esc(t.summary)}</span></button>`;
+    host.innerHTML = `<section class="card first-proc"><h2>Which process do you want to arrange first?</h2>
+      <p class="muted">Pick one: Ordovia sets it up with its forms and departments, and you adapt it to your company. It stays a draft until you say it is right.</p>
+      <div class="first-grid">${pick.map(card).join('')}</div>
+      <p class="small">${rest.length ? '<a href="#/admin/templates">More templates</a> · ' : ''}<a href="#/admin/ai">Describe your own process</a> · <button type="button" class="linklike" id="fpNew">Start from scratch</button></p>
+</section>`;
+    $$('[data-tpl]', host).forEach(b => b.onclick = () => FB.templates.add(d, d.templates.find(t => t.id === b.dataset.tpl)));
+    $('#fpNew', host).onclick = () => FB.org.newItem('New process', { placeholder: 'e.g. Expense claim' }, async ({ name, area_id }) => { const r = await api.post('/admin/flows', { name, area_id }); FB.go('#/admin/flows/' + r.id); });
+    void toast;
+  };
 })();

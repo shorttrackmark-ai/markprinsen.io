@@ -134,7 +134,7 @@
   };
 
   // ---------------------------------------------------------------- areas
-  FB.route('/areas', async (main) => {
+  FB.route('/areas', async (main) => { if (FB.isAdmin()) { location.replace('#/admin/areas'); return; }
     const list = await api.get('/areas');
     main.innerHTML = `<div class="page"><div class="page-head"><div><h1>Areas</h1><p class="muted">Every department or domain, with the processes, forms and dashboards it offers to the rest of the company.</p></div>
       ${FB.isAdmin() ? '<div class="actions"><a class="btn" href="#/admin/areas">Manage areas</a></div>' : ''}</div>
