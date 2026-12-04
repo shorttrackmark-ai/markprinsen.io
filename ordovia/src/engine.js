@@ -104,7 +104,9 @@ export function startNode(graph) { return graph.nodes.find(n => n.type === 'star
 /** Merge the data of a completed form into the process variables. */
 export function mergeFormData(proc, form, data, linked) {
   Object.assign(proc.vars, linked || {}, data);
-  proc.vars[form.slug] = data;
+  // a step that asks only some fields adds to what earlier steps collected for the same form
+  const before = proc.vars[form.slug];
+  proc.vars[form.slug] = form.partial && before && typeof before === 'object' ? { ...before, ...data } : data;
 }
 
 function safeHost(url) { try { return new URL(url).host; } catch { return 'webhook'; } }

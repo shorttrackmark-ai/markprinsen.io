@@ -766,3 +766,10 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--primary)
 
 .note-input { width: 240px; padding: 5px 8px; font-size: 13px; }
 .retired { margin-top: 10px; }
+
+.step-input { border: 1px solid var(--border); padding: 8px 10px; margin: 8px 0; } .step-input legend { font-weight: 600; padding: 0 4px; }
+.field-pick { max-height: 220px; overflow: auto; margin: 6px 0; padding-left: 4px; }
+
+.test-banner { background: #fff4d6; border: 1px solid #c9a227; padding: 8px 12px; margin-bottom: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .test-banner .btn { margin-left: auto; } .test-banner .btn + .btn { margin-left: 0; }
+.test-who { display: flex; gap: 18px; flex-wrap: wrap; margin: 6px 0 12px; } .inline-label { display: flex; align-items: center; gap: 8px; } .inline-label select { width: auto; margin: 0; }
+.test-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; align-items: start; margin-bottom: 14px; } @media (max-width: 900px) { .test-grid { grid-template-columns: 1fr; } }

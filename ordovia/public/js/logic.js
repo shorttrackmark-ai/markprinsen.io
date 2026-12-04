@@ -186,6 +186,7 @@
         if (n.type === 'record' && !n.formId) errs.push(`Record step “${n.name}” has no form.`);
         if (n.type === 'record' && n.mode === 'update' && !n.recordId) errs.push(`Record step “${n.name}” needs the id of the record to update.`);
         if (n.type === 'wait' && !(Number(n.waitAmount) > 0)) errs.push(`Wait step “${n.name}” needs a waiting time.`);
+        if (n.type === 'task' && n.visibleTo && n.visibleTo.type === 'tags' && !(n.visibleTo.tagIds || []).length) errs.push(`Task “${n.name}”: choose the tags of the people who may see what it collects.`);
         if (n.type === 'webhook' && !/^https:\/\//.test(n.url || '')) errs.push(`Webhook “${n.name}” needs an https:// address.`);
         if (out.length > 1 && !out.some(e => !e.condition)) errs.push(`“${n.name}” needs one arrow without a rule (the “otherwise” path): if no rule is true the case would get stuck.`);
         if (out.filter(e => !e.condition).length > 1) errs.push(`“${n.name}” has ${out.filter(e => !e.condition).length} arrows without a rule, but only one can be the “otherwise” path. Give the others a rule.`);
@@ -231,6 +232,23 @@
           for (const prop of ['assignments', 'mapping']) for (const a of this.assignments(n[prop])) for (const r of new Set(gone(a.expr))) errs.push(`“${n.name}” uses “${r}”, a field that no form of this process has.`);
           if (n.recordId) for (const r of new Set(gone(n.recordId))) errs.push(`“${n.name}” uses “${r}”, a field that no form of this process has.`);
           if (n.type === 'task' && n.assignee && n.assignee.type === 'field' && n.assignee.field && !provided.has(n.assignee.field)) errs.push(`Task “${n.name}” sends the task to the person in “${n.assignee.field}”, a field that no form of this process has.`);
+        }
+      }
+      // steps that ask only some fields of a form: the fields must exist, and a required field must be asked somewhere
+      if (forms) {
+        const use = new Map();   // form id -> { whole: a step asks all fields, keys: fields asked }
+        for (const n of g.nodes) {
+          if (!['task', 'start'].includes(n.type) || !n.formId) continue;
+          const f = forms.find(x => Number(x.id) === Number(n.formId)); if (!f) continue;
+          const u = use.get(f.id) || { whole: false, keys: new Set() }; use.set(f.id, u);
+          if (Array.isArray(n.fields) && n.fields.length) {
+            for (const k of n.fields) { if (!(f.fields || []).some(x => x.key === k)) errs.push(`Step “${n.name}” asks for the field “${k}”, which the form “${f.name}” does not have.`); else u.keys.add(k); }
+          } else u.whole = true;
+        }
+        for (const [id, u] of use) {
+          if (u.whole) continue;
+          const f = forms.find(x => Number(x.id) === id);
+          for (const x of f.fields || []) if (x.required && x.type !== 'heading' && x.type !== 'calc' && !u.keys.has(x.key)) errs.push(`The field “${x.label || x.key}” of “${f.name}” is required, but no step of this process asks for it.`);
         }
       }
       // the route as a whole: everything must be connected to Start, and from everywhere there must be a way to an End

@@ -120,7 +120,7 @@
       const fm = $('form', box); if (fm) fm.onsubmit = (e) => { e.preventDefault(); m.close(); Org.start(flow, btn, Number(fm.subject.value)); };
       return;
     }
-    const form = flow.form_id ? FB.state.meta.forms.find(f => f.id === Number(flow.form_id)) : null;
+    const form = flow.form_id ? FB.forms.subset(FB.state.meta.forms.find(f => f.id === Number(flow.form_id)), flow.start_fields) : null;
     if (!form) {   // no request form: starting makes a case and gives you the first step, so ask first (no empty cases by accident)
       const m = modal(flow.name, `<p>${esc(flow.description || '')}</p><p class="muted">Starting creates a new case and takes you to the first step.</p><div class="form-actions"><button type="button" class="btn ghost" id="stNo">Cancel</button><button type="button" class="btn primary" id="stYes">Start</button></div>`);
       $('#stNo', m.root).onclick = m.close;

@@ -225,6 +225,7 @@
   FB.route('/processes/:id', async (main, { id }) => {
     const d = await api.get('/instances/' + Number(id));
     const inst = d.instance;
+    const caseFile = d.submissions.length ? d.submissions.map(s => { const f = formById(s.form_id); return f ? `<div class="card prev"><div class="muted small">${esc(s.task_name || f.name)}${s.who ? ' · ' + esc(s.who) : ''} · ${esc(fmtDate(s.created_at))}</div>${FB.forms.summary(f, s.data)}</div>` : ''; }).join('') : '<p class="muted">Nothing has been filled in yet.</p>';
     const done = new Set(d.tasks.filter(t => t.status === 'done').map(t => t.node_id));
     const waiting = (d.timers || []).filter(t => !t.fired_at);
     const open = new Set(d.tasks.filter(t => t.status === 'open').map(t => t.node_id).concat(waiting.map(t => t.node_id)));
@@ -234,7 +235,7 @@
       <a class="btn small" href="#/processes/${inst.id}/report">Report</a>${FB.isAdmin() ? '<button class="btn danger ghost small" id="pDel">Delete</button>' : ''}</div></div>
       <div class="card mini-flow">${FB.flows.static(d.graph, done, open)}</div>
       <div class="two-col"><div><h3>Tasks</h3>${waiting.map(w => `<div class="card task-row"><div><b>${esc(w.name)}</b><div class="muted small">Waiting until ${esc(fmtDate(w.wake_at))}</div></div><span class="status s-open">waiting</span></div>`).join('')}${d.tasks.map(t => `<a class="card task-row" href="#/task/${t.id}"><div><b>${esc(t.name)}</b><div class="muted small">${t.status === 'done' ? `Done by ${esc(t.who)} · ${esc(fmtDate(t.completed_at))}` : esc(t.assignee)}</div></div><span class="status s-${esc(t.status)}">${esc(t.status)}</span></a>`).join('') || '<p class="muted">No tasks.</p>'}
-        <details><summary>Process variables</summary><pre class="code small">${esc(JSON.stringify(d.vars, null, 2))}</pre></details></div>
+        <h3>Case file</h3>${caseFile}${d.seeAll ? `<details><summary>Process variables</summary><pre class="code small">${esc(JSON.stringify(d.vars, null, 2))}</pre></details>` : ''}</div>
       <div><h3>Timeline</h3><ol class="timeline">${d.events.map(e => `<li><span class="muted small">${esc(fmtDate(e.created_at))}</span>${esc(e.message)}</li>`).join('')}</ol></div></div></div>`;
     const del = $('#pDel', main);
     if (del) del.onclick = async () => { if (confirm('Delete this process and its tasks?')) { await api.del('/instances/' + inst.id); refreshBadge(); FB.go('#/cases'); } };

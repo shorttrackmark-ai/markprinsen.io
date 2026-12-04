@@ -590,7 +590,7 @@ route('GET', '/api/home', async (c) => {
   const flows = (await all(c.db, "SELECT id, name, description, graph, area_id, status FROM flows WHERE status = 'active' OR (status = 'draft' AND ? = 1) ORDER BY name", c.user.is_admin ? 1 : 0)).filter(f => {
     const s = startNode(parse(f.graph, { nodes: [] }));
     return s && tagRule(c.user, D, s.startTags);
-  }).map(f => ({ id: f.id, name: f.name, description: f.description, area_id: f.area_id, status: f.status, form_id: (startNode(parse(f.graph, { nodes: [] })) || {}).formId || null, subject_form_id: (startNode(parse(f.graph, { nodes: [] })) || {}).subjectForm || null }));
+  }).map(f => ({ id: f.id, name: f.name, description: f.description, area_id: f.area_id, status: f.status, form_id: (startNode(parse(f.graph, { nodes: [] })) || {}).formId || null, start_fields: (startNode(parse(f.graph, { nodes: [] })) || {}).fields || null, subject_form_id: (startNode(parse(f.graph, { nodes: [] })) || {}).subjectForm || null }));
   const mine = await all(c.db, 'SELECT * FROM v_instances WHERE id IN (SELECT id FROM instances WHERE started_by = ?) ORDER BY created_at DESC LIMIT 8', c.user.id);
   return { tasks: await openTasksFor(c, c.user.id), flows, mine };
 });
@@ -636,7 +636,7 @@ async function startRun(c, flow, opts) {
   }
   let formRes = null, startForm = null;
   if (s.formId) {
-    startForm = forms.find(f => f.id === Number(s.formId));
+    startForm = askForm(forms.find(f => f.id === Number(s.formId)), s, { initiator, process: flow.name });
     formRes = await finalizeForm(c, startForm, opts.data || {}, { initiator });
     if (!formRes.ok) throw new HttpError(422, 'Please check the form', { errors: formRes.errors, formErrors: formRes.formErrors });
   }
@@ -770,9 +770,10 @@ route('GET', '/api/tasks/:id', async (c, { id }) => {
   const node = parse(t.graph, { nodes: [] }).nodes.find(n => n.id === t.node_id) || {};
   const previous = await all(c.db, `SELECT s.id, s.form_id, s.data, s.created_at, tk.name AS task_name, p.name AS who
     FROM submissions s LEFT JOIN tasks tk ON tk.id = s.task_id LEFT JOIN persons p ON p.id = s.person_id WHERE s.instance_id = ? ORDER BY s.id`, t.iid);
-  const own = t.submission_id ? previous.find(s => s.id === t.submission_id) : null;
+  const file = await caseFile(c, { id: t.iid, started_by: t.started_by, vars: t.vars }, parse(t.graph, { nodes: [] }), t.flow_owner);
+  void previous;
   return {
-    form: t.form_id ? await pinnedForm(c, t.pins, t.form_id).catch(() => null) : null,
+    form: t.form_id ? await pinnedForm(c, t.pins, t.form_id).then(f => stepForm(f, node)).catch(() => null) : null,
     task: { id: t.id, name: t.name, status: t.status, form_id: t.form_id, created_at: t.created_at, due_at: t.due_at, completed_at: t.completed_at, instance_id: t.iid, process: t.process },
     instructions: node.instructions || '',
     round: (await first(c.db, 'SELECT count(*) AS n FROM tasks WHERE instance_id = ? AND node_id = ? AND id < ?', t.iid, t.node_id, t.id)).n + 1,
@@ -784,8 +785,8 @@ route('GET', '/api/tasks/:id', async (c, { id }) => {
     canComplete: t.status === 'open' && (D.matches(c.user.id, parse(t.assignee, {}), inst) || (!!t.escalated_at && t.flow_owner === c.user.id)),
     escalated: !!t.escalated_at, canReassign: t.status === 'open' && !!(c.user.is_admin || t.flow_owner === c.user.id),
     vars: parse(t.vars, {}),
-    previous: previous.filter(s => s !== own).map(s => ({ ...s, data: parse(s.data, {}) })),
-    submission: own ? { ...own, data: parse(own.data, {}) } : null,
+    previous: file.filter(e => e.task_id !== t.id).map(e => ({ id: e.id, form_id: e.form_id, data: e.data, created_at: e.created_at, task_name: e.name, who: e.who })),
+    submission: file.find(e => e.task_id === t.id) ? (e => ({ id: e.id, form_id: e.form_id, data: e.data, created_at: e.created_at, task_name: e.name, who: e.who }))(file.find(e => e.task_id === t.id)) : null,
   };
 });
 
@@ -802,11 +803,20 @@ route('POST', '/api/tasks/:id/complete', async (c, { id }) => {
   // Guard against double completion inside the same atomic batch.
   tx.add("UPDATE tasks SET status = 'done', completed_by = ?, completed_at = ? WHERE id = ? AND status = 'open'", c.user.id, now(), t.id);
   if (t.form_id) {
-    const form = await pinnedForm(c, t.pins, t.form_id);
+    const whole = await pinnedForm(c, t.pins, t.form_id);
+    const node = proc.graph.nodes.find(n => n.id === t.node_id) || {};
+    const form = askForm(whole, node, proc.vars);
     const res = await finalizeForm(c, form, b.data, proc.vars);
     if (!res.ok) throw new HttpError(422, 'Please check the form', { errors: res.errors, formErrors: res.formErrors });
-    tx.add('INSERT INTO submissions(form_id, person_id, instance_id, task_id, data, created_at, form_version) VALUES (?,?,?,?,?,?,?)', form.id, c.user.id, t.instance_id, t.id, JSON.stringify(res.data), now(), form.version);
-    tx.add('UPDATE tasks SET submission_id = last_insert_rowid() WHERE id = ?', t.id);
+    tx.add('UPDATE tasks SET data = ? WHERE id = ?', JSON.stringify(res.data), t.id);
+    const existing = form.partial ? await first(c.db, 'SELECT id, data FROM submissions WHERE instance_id = ? AND form_id = ? ORDER BY id LIMIT 1', t.instance_id, form.id) : null;
+    if (existing) {
+      tx.add('UPDATE submissions SET data = ?, updated_at = ?, form_version = ? WHERE id = ?', JSON.stringify({ ...parse(existing.data, {}), ...res.data }), now(), form.version, existing.id);
+      tx.add('UPDATE tasks SET submission_id = ? WHERE id = ?', existing.id, t.id);
+    } else {
+      tx.add('INSERT INTO submissions(form_id, person_id, instance_id, task_id, data, created_at, form_version) VALUES (?,?,?,?,?,?,?)', form.id, c.user.id, t.instance_id, t.id, JSON.stringify(res.data), now(), form.version);
+      tx.add('UPDATE tasks SET submission_id = last_insert_rowid() WHERE id = ?', t.id);
+    }
     for (const st of attachStatements(c, form, res.data, t.instance_id)) tx.stmts.push(st);
     mergeFormData(proc, form, res.data, res.linked);
   }
@@ -838,9 +848,12 @@ route('GET', '/api/instances/:id', async (c, { id }) => {
     all(c.db, 'SELECT message, created_at FROM events WHERE instance_id = ? ORDER BY id', raw.id),
     all(c.db, 'SELECT s.id, s.form_id, s.task_id, s.data, s.created_at, p.name AS who FROM submissions s LEFT JOIN persons p ON p.id = s.person_id WHERE s.instance_id = ? ORDER BY s.id', raw.id),
   ]);
+  const ownerId = (await first(c.db, 'SELECT owner_id FROM flows WHERE id = ?', raw.flow_id) || {}).owner_id, seeAll = !!(c.user.is_admin || (ownerId && ownerId === c.user.id));
+  const file = await caseFile(c, raw, parse(raw.graph, { nodes: [] }), ownerId);
   const subject = raw.subject_form_id ? { formId: raw.subject_form_id, id: raw.subject_id, form: ((await c.formsMap()).get(raw.subject_form_id) || {}).name || '', label: (parse(raw.vars, {}).subject || {}).label || ('#' + raw.subject_id) } : null;
-  return { instance: info, subject, version: raw.flow_version, reference: raw.external_ref, submissions: subs.map(x => ({ ...x, data: parse(x.data, {}) })), graph: parse(raw.graph, { nodes: [], edges: [] }), vars: parse(raw.vars, {}), events,
+  return { instance: info, subject, version: raw.flow_version, reference: raw.external_ref, submissions: file.map(e => ({ id: e.id, form_id: e.form_id, task_id: e.task_id, data: e.data, created_at: e.created_at, who: e.who, task_name: e.name })), graph: parse(raw.graph, { nodes: [], edges: [] }), vars: seeAll ? parse(raw.vars, {}) : {}, events,
     tasks: tasks.map(t => ({ ...t, assignee: D.describe(parse(t.assignee, {})) })),
+    seeAll,
     timers: await all(c.db, 'SELECT node_id, name, wake_at, fired_at FROM timers WHERE instance_id = ? ORDER BY id', raw.id) };
 });
 
@@ -1145,6 +1158,13 @@ route('PUT', '/api/admin/flows/:id', async (c, { id }) => {
   const st0 = startNode(graphObj);
   if (st0 && st0.publicEnabled && !/^(?:[a-f0-9]{12})?[a-f0-9]{24}$/.test(st0.publicToken || '')) st0.publicToken = (c.tenantId || '') + randomToken().slice(0, 24);   // (the public link: unguessable, made by the server)
   if (st0 && !st0.publicEnabled) delete st0.publicToken;
+  for (const n of graphObj.nodes || []) {   // what a step asks and who may see it: keep only what makes sense
+    if (n.visibleTo && !['doer', 'tags'].includes(n.visibleTo.type)) delete n.visibleTo;
+    if (n.visibleTo && n.visibleTo.type === 'tags') n.visibleTo = { type: 'tags', tagIds: (n.visibleTo.tagIds || []).map(Number).filter(Number.isInteger) };
+    if (Array.isArray(n.fields)) n.fields = [...new Set(n.fields.map(String))]; else delete n.fields;
+    if (!['task', 'start'].includes(n.type)) delete n.fields;
+    if (n.type !== 'task') delete n.visibleTo;
+  }
   const graph = JSON.stringify(graphObj);
   const version = graph !== f.graph ? f.version + 1 : f.version; // running processes keep their own snapshot
   const allForms = await c.forms();
@@ -1511,7 +1531,7 @@ const publicFlow = async (c, token) => {
 const cleanFormForPublic = (f) => ({ name: f.name, description: f.description || '', fields: f.fields.map(x => ({ key: x.key, label: x.label, type: x.type, required: !!x.required, options: x.options, placeholder: x.placeholder, help: x.help, default: x.default, formula: x.formula, visibleIf: x.visibleIf, min: x.min, max: x.max, validate: x.validate, validateMsg: x.validateMsg })), checks: [] });
 route('GET', '/api/public/request/:token', async (c, { token }) => {
   const { flow, start } = await publicFlow(c, token);
-  const form = (await c.formsMap()).get(Number(start.formId));
+  const form0 = (await c.formsMap()).get(Number(start.formId)), form = form0 && stepForm(form0, start);
   if (!form || form.status === 'archived') throw new HttpError(404, 'This form is closed');
   const s = await c.settings();
   return { company: s.company || 'Ordovia', process: flow.name, description: flow.description || '', form: cleanFormForPublic(form) };
@@ -1559,7 +1579,7 @@ route('GET', '/api/v1/processes', async (c) => {
   return (await all(c.db, "SELECT id, name, description, graph, area_id, status FROM flows WHERE status = 'active' ORDER BY name")).flatMap(f => {
     const st = startNode(parse(f.graph, { nodes: [] }));
     if (!st || !(c.user.is_admin || D.hasTags(c.user.id, st.startTags))) return [];
-    return [{ id: f.id, name: f.name, description: f.description || '', area: areas.get(f.area_id) || null, input: inputSpec(forms.get(Number(st.formId))), start: '/api/v1/processes/' + f.id + '/start' }];
+    return [{ id: f.id, name: f.name, description: f.description || '', area: areas.get(f.area_id) || null, input: inputSpec(forms.get(Number(st.formId)) && stepForm(forms.get(Number(st.formId)), st)), start: '/api/v1/processes/' + f.id + '/start' }];
   });
 });
 route('POST', '/api/v1/processes/:id/start', async (c, { id }) => {
@@ -1752,6 +1772,122 @@ route('GET', '/api/files/:id', async (c, { id }) => {
 
 // ---------------------------------------------------------------- documents: the company library (norms, policies, instructions, templates)
 const DOC_KINDS = ['norm', 'policy', 'procedure', 'instruction', 'template', 'photo', 'other'];
+/** The form as one step asks it: only the chosen fields (and the headings that belong to them). */
+function stepForm(form, node) {
+  const keys = node && Array.isArray(node.fields) && node.fields.length ? new Set(node.fields) : null;
+  if (!keys) return form;
+  const fields = []; let heading = null;
+  for (const f of form.fields) {
+    if (f.type === 'heading') { heading = f; continue; }
+    if (keys.has(f.key)) { if (heading) { fields.push(heading); heading = null; } fields.push(f); }
+  }
+  return { ...form, fields, partial: true };
+}
+/** stepForm, with the rules across fields that can already be judged: those whose fields are all known at this point. */
+function askForm(form, node, vars) {
+  const f = stepForm(form, node);
+  if (f.partial) {
+    const known = new Set([...Object.keys(vars || {}), ...f.fields.map(x => x.key)]);
+    f.checks = (f.checks || []).filter(ch => { try { return FB.expr.identifiers(ch.rule).every(i => known.has(String(i).split('.')[0])); } catch { return false; } });
+  }
+  return f;
+}
+/** May this person see what this step collected? Administrators, the process owner and whoever entered it always may. */
+function canSeeStep(user, D, node, entry, inst, ownerId) {
+  if (user.is_admin || (ownerId && ownerId === user.id) || (entry.completed_by && entry.completed_by === user.id)) return true;
+  const v = node && node.visibleTo;
+  if (!v || v.type === 'everyone') return true;
+  if (v.type === 'tags') return D.hasTags(user.id, v.tagIds);
+  if (v.type === 'doer') return D.matches(user.id, (node && node.assignee) || { type: 'initiator' }, inst);
+  return true;
+}
+/** What was collected in a case, step by step, as this person may see it. */
+async function caseFile(c, inst, graph, ownerId) {
+  const D = await c.dir(), nodes = new Map((graph.nodes || []).map(n => [n.id, n]));
+  const tasks = await all(c.db, "SELECT t.id, t.node_id, t.name, t.form_id, t.completed_at, t.completed_by, t.data, t.submission_id, p.name AS who FROM tasks t LEFT JOIN persons p ON p.id = t.completed_by WHERE t.instance_id = ? AND t.status = 'done' ORDER BY t.id", inst.id);
+  const subs = await all(c.db, 'SELECT s.id, s.form_id, s.task_id, s.data, s.created_at, p.name AS who FROM submissions s LEFT JOIN persons p ON p.id = s.person_id WHERE s.instance_id = ? ORDER BY s.id', inst.id);
+  const start = (graph.nodes || []).find(n => n.type === 'start'), entries = [];
+  const req = start && start.formId ? subs.find(s => !s.task_id && s.form_id === Number(start.formId)) : null;
+  if (req) {   // the request shows what the request itself asked (the row also holds what later steps added)
+    let data = parse(req.data, {});
+    if (Array.isArray(start.fields) && start.fields.length) { const keep = new Set(start.fields.flatMap(k => [k, k + '_label'])); data = Object.fromEntries(Object.entries(data).filter(([k]) => keep.has(k))); }
+    entries.push({ id: 'r' + req.id, task_id: null, node_id: start.id, name: 'Request', form_id: req.form_id, who: req.who, created_at: req.created_at, completed_by: inst.started_by, data });
+  }
+  for (const t of tasks) {
+    let data = t.data ? parse(t.data, null) : null;
+    if (!data) { const s = subs.find(x => x.id === t.submission_id) || subs.find(x => x.task_id === t.id); data = s ? parse(s.data, null) : null; }   // (cases from before steps remembered their own input)
+    if (!data || !t.form_id) continue;
+    entries.push({ id: 't' + t.id, task_id: t.id, node_id: t.node_id, name: t.name, form_id: t.form_id, who: t.who, created_at: t.completed_at, completed_by: t.completed_by, data });
+  }
+  return entries.filter(e => canSeeStep(c.user, D, nodes.get(e.node_id), e, inst, ownerId));
+}
+// ---------------------------------------------------------------- test mode: walk through a process without saving anything
+// Stateless: the browser sends who starts it, the request data and the data of each step so far; the server replays that with the real engine and rules
+// (in memory: no cases, tasks, records, mails or webhooks are made) and answers where the case is, who gets the next step, and what each person sees.
+route('POST', '/api/admin/flows/:id/test', async (c, { id }) => {
+  const f = await first(c.db, 'SELECT * FROM flows WHERE id = ?', Number(id));
+  if (!f) throw new HttpError(404, 'Flow not found');
+  const b = await c.body();
+  const graph = b.graph && Array.isArray(b.graph.nodes) && Array.isArray(b.graph.edges) ? b.graph : parse(f.graph, { nodes: [], edges: [] });
+  const forms = await c.forms(), D = await c.dir(), formById = new Map(forms.map(x => [x.id, x]));
+  const issues = FB.logic.lintFlow(graph, forms.filter(x => x.status !== 'archived').map(x => x.id), forms);
+  const s = startNode(graph), nodes = new Map(graph.nodes.map(n => [n.id, n]));
+  if (!s) return { ok: false, issues, entries: [], log: [] };
+  const person = (pid) => D.persons.get(Number(pid)) || null;
+  const initiatorId = person(b.initiatorId) ? Number(b.initiatorId) : c.user.id, initiator = D.profile(initiatorId);
+  const viewer = person(b.viewAs) || person(initiatorId) || c.user;
+  const proc = { id: 0, flowName: f.name, graph, vars: { initiator, process: f.name }, title: f.name, status: 'running', started_by: initiatorId, finished_at: null };
+  const log = [], entries = []; let open = null;
+  const hostOf = (u) => { try { return new URL(u).host; } catch { return 'a web address'; } };
+  const io = {
+    now, forms: formById, describe: (r) => D.describe(r), log: (m) => log.push(m),
+    createTask: (t) => { open = t; },
+    createRecord: (form) => log.push('(test) A record would be added to “' + form.name + '”'),
+    updateRecord: (form, rid) => log.push('(test) “' + form.name + '” #' + rid + ' would be updated'),
+    webhook: (url) => log.push('(test) A message would be sent to ' + hostOf(url)),
+  };
+  const fail = (stage, index, form, res) => ({ ok: true, stage, index, errors: res.errors || {}, formErrors: res.formErrors || [], form, issues });
+  // the request
+  let startForm = null;
+  if (s.formId && formById.get(Number(s.formId))) {
+    startForm = askForm(formById.get(Number(s.formId)), s, proc.vars);
+    if (b.startData == null) return { ok: true, stage: 'start', form: startForm, vars: proc.vars, issues, people: D.persons.size, entries: [], log: [] };
+    const res = await finalizeForm(c, startForm, b.startData || {}, { initiator });
+    if (!res.ok) return fail('start', 0, startForm, res);
+    mergeFormData(proc, startForm, res.data, res.linked);
+    entries.push({ name: 'Request', node_id: s.id, form_id: startForm.id, who: initiator.name, completed_by: initiatorId, data: res.data });
+    log.push('Started by ' + initiator.name);
+  } else log.push('Started by ' + initiator.name);
+  advance(proc, s.id, io);
+  // the steps done so far
+  const steps = Array.isArray(b.steps) ? b.steps : [];
+  for (let i = 0; i < steps.length && open; i++) {
+    const t = open, node = nodes.get(t.nodeId) || {}; open = null;
+    const actor = person(steps[i].actorId) || { id: 0, name: 'Someone' };
+    const whole = t.formId ? formById.get(Number(t.formId)) : null;
+    if (whole) {
+      const form = askForm(whole, node, proc.vars), res = await finalizeForm(c, form, steps[i].data || {}, proc.vars);
+      if (!res.ok) { open = t; return fail('step', i, form, res); }
+      mergeFormData(proc, form, res.data, res.linked);
+      entries.push({ name: t.name, node_id: t.nodeId, form_id: whole.id, who: actor.name, completed_by: actor.id, data: res.data });
+    }
+    log.push('Task “' + t.name + '” completed by ' + actor.name);
+    advance(proc, t.nodeId, io);
+  }
+  const ownerId = f.owner_id, inst = { id: 0, started_by: initiatorId, vars: proc.vars };
+  const seen = entries.filter(e => canSeeStep(viewer, D, nodes.get(e.node_id), e, inst, ownerId)).map(e => ({ name: e.name, form_id: e.form_id, who: e.who, data: e.data, hidden: false }));
+  const hidden = entries.length - seen.length;
+  let openOut = null;
+  if (open) {
+    const node = nodes.get(open.nodeId) || {}, whole = open.formId ? formById.get(Number(open.formId)) : null;
+    const people = [...D.persons.values()].filter(p => p.active && D.matches(p.id, open.assignee, inst)).map(p => ({ id: p.id, name: p.name }));
+    openOut = { nodeId: open.nodeId, name: open.name, instructions: node.instructions || '', assignee: D.describe(open.assignee), people, canDo: people.some(p => p.id === viewer.id), dueHours: node.dueHours || null,
+      form: whole ? askForm(whole, node, proc.vars) : null, formName: whole ? whole.name : '' };
+  }
+  return { ok: true, stage: open ? 'open' : proc.status, status: proc.status, outcome: proc.vars.outcome || null, open: openOut, entries: seen, hiddenSteps: hidden, log, issues, vars: c.user.is_admin ? proc.vars : {},
+    viewer: { id: viewer.id, name: viewer.name }, initiator: { id: initiatorId, name: initiator.name }, people: [...D.persons.values()].filter(p => p.active).map(p => ({ id: p.id, name: p.name })) };
+}, { admin: true });
+
 /** The documents linked to a step; `sections` ({docId: "chapter 4.2"}) says which part of each one matters at that step. */
 async function docsByIds(c, ids, sections) {
   ids = (ids || []).map(Number).filter(Number.isInteger);

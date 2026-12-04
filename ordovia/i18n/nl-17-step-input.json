@@ -1,0 +1,20 @@
+{
+"Input at this step": "Invoer bij deze stap",
+"All fields of the form": "Alle velden van het formulier",
+"Only these fields": "Alleen deze velden",
+"Fields that are not asked here are filled in at another step. Together the steps fill in one form for each case.": "Velden die hier niet worden gevraagd worden bij een andere stap ingevuld. Samen vullen de stappen per zaak één formulier in.",
+"Who can see what this step collects": "Wie kan zien wat deze stap verzamelt",
+"Everyone who can see the case": "Iedereen die de zaak kan zien",
+"Only the person who does this step": "Alleen degene die deze stap doet",
+"Only people with tags…": "Alleen mensen met labels…",
+"Administrators and the process owner always see everything.": "Beheerders en de proceseigenaar zien altijd alles.",
+"Case file": "Dossier",
+"Nothing has been filled in yet.": "Er is nog niets ingevuld.",
+"Request": "Aanvraag",
+"Step “{}” asks for the field “{}”, which the form “{}” does not have.": "Stap “{}” vraagt om het veld “{}”, dat het formulier “{}” niet heeft.",
+"The field “{}” of “{}” is required, but no step of this process asks for it.": "Het veld “{}” van “{}” is verplicht, maar geen enkele stap van dit proces vraagt ernaar.",
+"Task “{}”: choose the tags of the people who may see what it collects.": "Taak “{}”: kies de labels van de mensen die mogen zien wat deze stap verzamelt.",
+"({} of {} fields)": "({} van {} velden)",
+"of": "van",
+"fields)": "velden)"
+}

@@ -171,6 +171,14 @@
     return { root, validate, input };
   };
 
+  /** The form as one step asks it: only the chosen fields, with the headings that belong to them. */
+  Forms.subset = function (form, keys) {
+    if (!form || !Array.isArray(keys) || !keys.length) return form;
+    const set = new Set(keys), fields = []; let heading = null;
+    for (const x of form.fields) { if (x.type === 'heading') { heading = x; continue; } if (set.has(x.key)) { if (heading) { fields.push(heading); heading = null; } fields.push(x); } }
+    return { ...form, fields, partial: true };
+  };
+
   /** Read-only summary of stored data. */
   Forms.summary = function (form, data) {
     data = data || {};

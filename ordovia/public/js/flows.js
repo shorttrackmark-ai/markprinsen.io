@@ -41,7 +41,7 @@
   }
   function subtitle(n) {
     const form = n.formId ? FB.state.meta.forms.find(f => f.id === Number(n.formId)) : null;
-    if (n.type === 'task') return form ? form.name : 'no form!';
+    if (n.type === 'task') return form ? form.name + (Array.isArray(n.fields) && n.fields.length ? ' (' + n.fields.length + ' of ' + form.fields.filter(f => f.type !== 'heading').length + ' fields)' : '') : 'no form!';
     if (n.type === 'record') return form ? (n.mode === 'update' ? 'update ' : 'new ') + form.name : 'no form!';
     if (n.type === 'wait') return (n.waitAmount || '?') + ' ' + (n.waitUnit === 'hours' ? 'hours' : 'days');
     if (n.type === 'webhook') { try { return new URL(n.url).host; } catch (e) { return 'no url!'; } }
@@ -85,7 +85,7 @@
         <div><a href="#/processes" class="crumb">← Processes · version <span id="flVer">${flow.version}</span> <span id="flStatus">${FB.org.status(flow.status)}</span></a><input class="title-input" id="flName" value="${esc(flow.name)}" aria-label="Flow name"></div>
         <div class="actions">
           ${Object.entries(NODE_TYPES).filter(([k]) => k !== 'start').map(([k, t]) => `<button class="btn small node-btn nb-${k}" data-add="${k}">+ ${t.label.replace(' / update', '/upd.')}</button>`).join('')}
-          <button class="btn small" id="flFit">Fit</button><button class="btn small" id="flHist">History</button><a class="btn small" href="#/handbook/${flow.id}">Handbook</a>
+          <button class="btn small" id="flFit">Fit</button><button class="btn small" id="flTest">Test</button><button class="btn small" id="flHist">History</button><a class="btn small" href="#/handbook/${flow.id}">Handbook</a>
           <input id="flNote" class="note-input" maxlength="300" placeholder="What changed? (optional)" aria-label="What changed?"><button class="btn primary" id="flSave">Save</button>
         </div>
       </div>
@@ -106,6 +106,7 @@
     $('#flSave').onclick = save;
     $('#flFit').onclick = fit;
     $('#flHist').onclick = history;
+    $('#flTest').onclick = async () => { if (!flow.id) return; FB.testProcess(flow, g); };
     $$('[data-add]', main).forEach(b => b.onclick = () => {
       const t = b.dataset.add, r = svg.getBoundingClientRect(), id = uid('n');
       const names = { task: 'New task', decision: 'Condition?', action: 'Calculate', record: 'Save record', webhook: 'Notify system', wait: 'Wait', end: 'End' };
@@ -265,7 +266,17 @@
     function drawProps() {
       const box = $('#flProps');
       if (!sel) {
-        const errs = FB.logic.lintFlow(g, formIds);
+        const errs = FB.logic.lintFlow(g, formIds, forms);
+        const startFieldsHtml = () => {
+          const st0 = g.nodes.find(n => n.type === 'start'), f0 = st0 && st0.formId ? forms.find(f => f.id === Number(st0.formId)) : null;
+          if (!f0) return '';
+          const some = Array.isArray(st0.fields) && st0.fields.length, list = f0.fields.filter(f => f.type !== 'heading');
+          return `<fieldset class="step-input"><legend>Input in the request</legend>
+            <label class="check"><input type="radio" name="stIn" value="all" ${some ? '' : 'checked'}><span>All fields of the form</span></label>
+            <label class="check"><input type="radio" name="stIn" value="some" ${some ? 'checked' : ''}><span>Only these fields</span></label>
+            ${some ? `<div class="field-pick">${list.map(f => `<label class="check"><input type="checkbox" data-pick="${esc(f.key)}" ${st0.fields.includes(f.key) ? 'checked' : ''}><span>${esc(f.label || f.key)}${f.required ? ' *' : ''} <small class="muted">${esc(f.type)}</small></span></label>`).join('')}</div>
+            <p class="hint">The other fields of this form are filled in at later steps.</p>` : ''}</fieldset>`;
+        };
         box.innerHTML = `<h4>Organise</h4><div id="flOrg"></div><h4>Process handbook</h4>
           <label>Description<textarea data-d="description" rows="2">${esc(flow.description || '')}</textarea></label>
           <label>Purpose<textarea data-doc="purpose" rows="2">${esc(flow.doc.purpose || '')}</textarea></label>
@@ -275,6 +286,7 @@
           <h4>Input</h4>
           <label>Works on <small class="muted">(an object, such as a machine: whoever starts the process chooses which one; formulas read it as <code>subject</code>)</small><select id="stSubject"><option value="">– nothing –</option>${forms.filter(f => f.is_class && f.status !== 'archived').map(f => `<option value="${f.id}" ${Number((g.nodes.find(n => n.type === 'start') || {}).subjectForm) === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
           <label>Request form <small class="muted">(what whoever starts this process fills in – in the app, through the API, or on a public web form)</small><select id="stForm"><option value="">– none –</option>${forms.filter(f => f.status !== 'archived').map(f => `<option value="${f.id}" ${Number((g.nodes.find(n => n.type === 'start') || {}).formId) === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+          ${startFieldsHtml()}
           <label class="check"><input type="checkbox" id="stPublic" ${(g.nodes.find(n => n.type === 'start') || {}).publicEnabled ? 'checked' : ''}><span>Public web form: anyone with the link can send this request, without signing in</span></label>
           ${(g.nodes.find(n => n.type === 'start') || {}).publicToken ? `<div class="link-row"><input readonly class="mono" id="stLink" value="${esc(location.origin + '/app/#/request/' + g.nodes.find(n => n.type === 'start').publicToken)}"><button type="button" class="btn small" id="stCopy">Copy</button></div><p class="hint">The link works once this process is <b>active</b>. Remove the tick to close the form.</p>` : ''}
           <label>Process title <small class="muted">(formula)</small><input id="stTitle" class="mono" value="${esc((g.nodes.find(n => n.type === 'start') || {}).title || '')}" placeholder='"Leave " & initiator.name'></label>
@@ -287,7 +299,14 @@
         $('#stTags', box).onchange = (e) => { s.startTags = [...e.target.selectedOptions].map(o => Number(o.value)); touch(); };
         $('#stTitle', box).oninput = (e) => { s.title = e.target.value; touch(); };
         $('#stSubject', box).onchange = (e) => { if (e.target.value) s.subjectForm = Number(e.target.value); else delete s.subjectForm; touch(); drawProps(); };
-        $('#stForm', box).onchange = (e) => { s.formId = e.target.value ? Number(e.target.value) : null; touch(); drawProps(); };
+        $('#stForm', box).onchange = (e) => { s.formId = e.target.value ? Number(e.target.value) : null; delete s.fields; touch(); drawProps(); };
+        $$('[name="stIn"]', box).forEach(r => r.onchange = () => {
+          const f0 = s.formId ? forms.find(f => f.id === Number(s.formId)) : null;
+          if (r.value === 'all' || !f0) delete s.fields; else s.fields = f0.fields.filter(f => f.type !== 'heading').map(f => f.key);
+          touch(); drawProps();
+        });
+        $$('[data-pick]', box).forEach(cb => cb.onchange = () => { s.fields = $$('[data-pick]', box).filter(x => x.checked).map(x => x.dataset.pick); if (!s.fields.length) delete s.fields; touch(); if (!s.fields) drawProps(); });
+
         $('#stPublic', box).onchange = (e) => { s.publicEnabled = e.target.checked; touch(); if (!s.publicEnabled) delete s.publicToken; drawProps(); if (s.publicEnabled) toast('Save to create the public link', 'ok'); };
         const cp = $('#stCopy', box); if (cp) cp.onclick = () => { navigator.clipboard.writeText($('#stLink', box).value).then(() => toast('Link copied', 'ok')); };
         return;
@@ -309,9 +328,26 @@
       const formSel = (label) => `<label>${label}<select data-n="formId"><option value="">— choose form —</option>${forms.filter(f => f.status !== 'archived').map(f => `<option value="${f.id}" ${Number(n.formId) === f.id ? 'selected' : ''}>${esc(f.name)}${f.status === 'draft' ? ' (draft)' : ''}</option>`).join('')}</select></label>
         <div class="form-links">${n.formId ? '<button type="button" class="btn small" id="editForm">Edit this form</button>' : ''}<button type="button" class="btn small ghost" id="newForm">+ New form for this step</button></div>`;
       const target = n.formId ? forms.find(f => f.id === Number(n.formId)) : null;
+      /** Which fields of the form this step asks, and who may see what it collects. */
+      const stepInputHtml = () => {
+        if (!target) return '';
+        const some = Array.isArray(n.fields) && n.fields.length, list = target.fields.filter(f => f.type !== 'heading');
+        return `<fieldset class="step-input"><legend>Input at this step</legend>
+          <label class="check"><input type="radio" name="stIn" value="all" ${some ? '' : 'checked'}><span>All fields of the form</span></label>
+          <label class="check"><input type="radio" name="stIn" value="some" ${some ? 'checked' : ''}><span>Only these fields</span></label>
+          ${some ? `<div class="field-pick">${list.map(f => `<label class="check"><input type="checkbox" data-pick="${esc(f.key)}" ${n.fields.includes(f.key) ? 'checked' : ''}><span>${esc(f.label || f.key)}${f.required ? ' *' : ''} <small class="muted">${esc(f.type)}</small></span></label>`).join('')}</div>
+          <p class="hint">Fields that are not asked here are filled in at another step. Together the steps fill in one form for each case.</p>` : ''}</fieldset>`;
+      };
+      const visHtml = () => {
+        const v = n.visibleTo || { type: 'everyone' };
+        return `<label>Who can see what this step collects<select id="vType"><option value="everyone" ${v.type === 'everyone' ? 'selected' : ''}>Everyone who can see the case</option>
+          <option value="doer" ${v.type === 'doer' ? 'selected' : ''}>Only the person who does this step</option><option value="tags" ${v.type === 'tags' ? 'selected' : ''}>Only people with tags…</option></select></label>
+          ${v.type === 'tags' ? `<label>Must have all of these tags${multiSelect('id="vTags"', FB.tagItems(), v.tagIds)}</label>` : ''}
+          <p class="hint">Administrators and the process owner always see everything.</p>`;
+      };
       box.innerHTML = `<h4>${esc(NODE_TYPES[n.type].label)}</h4>
         <label>Name<input data-n="name" value="${esc(n.name)}"></label>
-        ${n.type === 'task' ? `${formSel('Form')}
+        ${n.type === 'task' ? `${formSel('Form')}${stepInputHtml()}
           <label>Assigned to<select id="aType">
             <option value="initiator" ${a.type === 'initiator' ? 'selected' : ''}>Person who started the process</option>
             <option value="tags" ${a.type === 'tags' ? 'selected' : ''}>Everyone with tags…</option>
@@ -325,7 +361,7 @@
             <label>is${pf && (pf.type === 'select' || pf.type === 'radio') ? `<select id="aAttrVal"><option value="">– choose –</option>${(pf.options || []).map(o => `<option ${String(a.value) === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input id="aAttrVal" value="${esc(a.value ?? '')}">`}</label></div><p class="hint">Everyone with this attribute value can pick the task up, for example job title = Metrologist.</p>` : '<p class="hint">No person attributes yet. Define them under People &amp; tags › Attributes.</p>'; })() : ''}
           ${a.type === 'person' ? `<label>Person<select id="aPerson">${meta.people.map(p => `<option value="${p.id}" ${Number(a.personId) === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
           ${a.type === 'field' ? `<label>Field key of a Person field<input id="aField" class="mono" value="${esc(a.field || '')}" placeholder="e.g. budget_holder"></label>` : ''}
-          <label>Due after (hours) <small class="muted">overdue tasks are flagged and a reminder is sent</small><input type="number" min="0" data-n="dueHours" value="${esc(n.dueHours || '')}"></label>` : ''}
+          <label>Due after (hours) <small class="muted">overdue tasks are flagged and a reminder is sent</small><input type="number" min="0" data-n="dueHours" value="${esc(n.dueHours || '')}"></label>${visHtml()}` : ''}
         ${n.type === 'action' ? `<label>Formulas <small class="muted">(one per line: name = formula)</small><textarea data-n="assignments" rows="5" class="mono" placeholder='status = "Auto-approved"&#10;cost = days * 8 * 45'>${esc(n.assignments || '')}</textarea></label>` : ''}
         ${n.type === 'record' ? `${formSel('Form')}
           <label>Mode<select data-n="mode"><option value="create" ${n.mode !== 'update' ? 'selected' : ''}>Create a new record</option><option value="update" ${n.mode === 'update' ? 'selected' : ''}>Update an existing record</option></select></label>
@@ -347,6 +383,7 @@
         <div class="err" id="nErr"></div>${varsHint()}`;
       $$('[data-n]', box).forEach(inp => inp.addEventListener(inp.tagName === 'SELECT' ? 'change' : 'input', () => {
         const p = inp.dataset.n;
+        if (p === 'formId') delete n.fields;
         n[p] = p === 'formId' ? (inp.value ? Number(inp.value) : null) : p === 'dueHours' ? (inp.value ? Number(inp.value) : null) : p === 'waitAmount' ? Number(inp.value) : inp.value;
         if (['assignments', 'mapping'].includes(p)) $('#nErr').textContent = FB.logic.assignments(inp.value).map(x => FB.expr.check(x.expr) && `${x.name}: ${FB.expr.check(x.expr)}`).filter(Boolean).join(' · ');
         touch(); draw();
@@ -383,6 +420,21 @@
         touch();
       };
       ['#aTags', '#aSame', '#aPerson', '#aField', '#aAttr', '#aAttrVal'].forEach(s => { const x = $(s, box); if (x) x.addEventListener(x.tagName === 'INPUT' ? 'input' : 'change', upd); });
+      // input at this step: all fields, or only chosen ones
+      $$('[name="stIn"]', box).forEach(r => r.onchange = () => {
+        if (r.value === 'all') delete n.fields; else n.fields = target.fields.filter(f => f.type !== 'heading').map(f => f.key);
+        touch(); draw(); drawProps();
+      });
+      $$('[data-pick]', box).forEach(cb => cb.onchange = () => {
+        n.fields = $$('[data-pick]', box).filter(x => x.checked).map(x => x.dataset.pick);
+        if (!n.fields.length) delete n.fields;
+        touch(); draw(); if (!n.fields) drawProps();
+      });
+      // who may see what this step collects
+      const vt = $('#vType', box);
+      if (vt) vt.onchange = () => { if (vt.value === 'everyone') delete n.visibleTo; else n.visibleTo = vt.value === 'tags' ? { type: 'tags', tagIds: [] } : { type: vt.value }; touch(); drawProps(); };
+      const vtags = $('#vTags', box);
+      if (vtags) vtags.onchange = () => { n.visibleTo = { type: 'tags', tagIds: [...vtags.selectedOptions].map(o => Number(o.value)) }; touch(); };
       const d = $('#delSel', box); if (d) d.onclick = removeSel;
     }
 
