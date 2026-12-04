@@ -13,6 +13,12 @@
   Org.areaName = (id) => (areaOf(id) || {}).name || '';
   Org.personName = (id) => (people().find(p => p.id === Number(id)) || {}).name || '';
   Org.chip = (id) => { const a = areaOf(id); return a ? `<span class="chip-area" style="--ac:${esc(a.color || '#4f46e5')}">${esc(a.name)}</span>` : ''; };
+  /** The mark that tells a DESIGN (class, form, process: how something looks or runs) from the REAL THING made from it (object, filled-in form, case). */
+  Org.kind = (k) => {
+    const m = { class: ['Class', 'design', 'A class: the design of a kind of thing, like Machine'], form: ['Form', 'design', 'A form: the design of what people fill in'], process: ['Process', 'design', 'A process: the design of how work runs'],
+      object: ['Object', 'instance', 'An object: one actual thing of a class, like Forklift 3'], filled: ['Filled-in form', 'instance', 'A filled-in form: one form that somebody filled in'], case: ['Case', 'instance', 'A case: one time a process runs'] }[k];
+    return m ? `<span class="kind kind-${m[1]}" title="${esc(m[2])}">${m[0]}</span>` : '';
+  };
   Org.status = (s) => (s && s !== 'active' ? `<span class="status s-${esc(s)}">${esc(s)}</span>` : '');
 
   /** Group items by area (areas by name, items without an area last). -> [{ area: {id,name,color}|null, items }] */
@@ -42,7 +48,7 @@
     const rows = items.slice().sort((a, b) => { const x = val(col, a), y = val(col, b); const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' }); return r * sortState.dir; });
     if (!rows.length) { host.innerHTML = `<p class="muted register-empty">${opts.empty || 'Nothing here yet.'}</p>`; return; }
     host.innerHTML = `<div class="table-wrap"><table class="grid register"><thead><tr>${cols.map((c, i) => `<th class="${c.cls || ''} sortable ${i === sortState.i ? (sortState.dir > 0 ? 'asc' : 'desc') : ''}" data-col="${i}" aria-sort="${i === sortState.i ? (sortState.dir > 0 ? 'ascending' : 'descending') : 'none'}">${esc(c.label)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map((it, r) => `<tr ${opts.href ? `class="clickable" data-href="${esc(opts.href(it))}"` : ''}>${cols.map(c => `<td class="${c.cls || ''}">${c.cell(it)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <tbody>${rows.map((it, r) => `<tr ${opts.href ? `class="clickable" data-href="${esc(opts.href(it))}"` : ''} ${opts.rowAttr ? opts.rowAttr(it) : ''}>${cols.map(c => `<td class="${c.cls || ''}">${c.cell(it)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       <p class="reg-foot small muted">${rows.length} ${rows.length === 1 ? (opts.one || 'item') : (opts.many || 'items')}${opts.total && opts.total !== rows.length ? ` of ${opts.total}` : ''} · <button type="button" class="link-btn" data-csv>Export CSV</button></p>`;
     const csv = $('[data-csv]', host);
     if (csv) csv.onclick = () => {   // what is on screen, as a spreadsheet

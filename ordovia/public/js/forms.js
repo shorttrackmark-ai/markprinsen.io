@@ -211,13 +211,13 @@
 
     main.innerHTML = `<div class="page page-wide">
       <div class="page-head">
-        <div><a href="#/admin/forms" class="crumb">← Forms</a><input class="title-input" id="fName" value="${esc(form.name)}" aria-label="Form name"></div>
+        <div><a href="#/admin/forms" class="crumb">← Forms</a>${FB.org.kind(form.is_class ? 'class' : 'form')} <input class="title-input" id="fName" value="${esc(form.name)}" aria-label="Form name"></div>
         <div class="actions"><span class="muted small">SQL view <code>form_${esc(form.slug)}</code></span>
           ${FB.org.status(form.status)}<button class="btn ghost" id="fArchive">${form.status === 'archived' ? 'Restore' : 'Archive'}</button><button class="btn danger ghost" id="fDel" ${form.status === 'archived' ? '' : 'hidden'}>Delete…</button><a class="btn" href="#/data/${form.id}">Data</a><button class="btn" id="fHist">Version <span id="fVer">${form.version || 1}</span> · History</button><input id="fNote" class="note-input" maxlength="300" placeholder="What changed? (optional)" aria-label="What changed?"><button class="btn primary" id="fSave">Save</button></div>
       </div>
       <input class="desc-input" id="fDesc" placeholder="Description (optional)" value="${esc(form.description || '')}">
       <div id="fOrg"></div>
-      <label class="check class-flag"><input type="checkbox" id="fClass" ${form.is_class ? 'checked' : ''}><span><b>This is a class of objects</b> (machine, vehicle, supplier…): every record gets its own page under Objects, and processes can work on it.</span></label>
+      <label class="check class-flag"><input type="checkbox" id="fClass" ${form.is_class ? 'checked' : ''}><span><b>This is a class</b> (machine, vehicle, supplier…): a kind of thing you keep track of. Every filled-in form becomes an object with its own page, and processes can work on it.</span></label>
       ${(usedIn.length || usedByForms.length || usedInDash.length) ? `<p class="muted small">Used in: ${[...usedIn.map(x => `<a href="#/admin/flows/${x.id}">${esc(x.name)}</a>${x.status === 'archived' ? ' (archived)' : ''}`), ...usedByForms.map(x => `form <a href="#/admin/forms/${x.id}">${esc(x.name)}</a>`), ...usedInDash.map(x => `dashboard <a href="#/dashboards/${x.id}">${esc(x.name)}</a>`)].join(' · ')}</p>` : '<p class="muted small">Not used anywhere yet.</p>'}
       <div class="seg tabs"><button data-tab="fields" class="on">Fields</button><button data-tab="checks">Logic checks</button><button data-tab="access">Access</button></div>
       <div id="fBody"></div></div>`;

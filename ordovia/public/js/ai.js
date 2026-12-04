@@ -66,6 +66,8 @@ Step types (every step has a unique "id" and a "name"; the first step in the lis
 Field keys are the variable names (e.g. days > 3). Text in double quotes; join text with &. Operators: + - * / ^ %, == != < <= > >=, and, or, not. Functions: ${ctx.functions.join(', ')}. The person who started the process: initiator.name, initiator.email${ctx.personFields.length ? ', ' + ctx.personFields.map(f => 'initiator.' + f.label.toLowerCase().replace(/[^a-z0-9]+/g, '_')).join(', ') : ''} and their tags by category (initiator.department). A linked record's fields: supplier.country. When the process works on an object: subject.<field key>.
 
 == RULES ==
+- Use ONLY what exists in MY WORKSPACE below: areas, tags, person attributes and forms. Never invent a function, department, role, tag or attribute. The tags and names in the example are only to show the format and do NOT exist in my workspace.
+- If nobody in my workspace fits a step, use "who": "initiator", or a person field filled in earlier, or { "type": "person", "person": "Full name" } with a name from my people; otherwise say in the step's "instructions" which role is needed. Do not make up a tag for it.
 - Keep it small and practical: only the forms and fields people really need; short step names. Do not invent webhook or integration steps.
 - If a reviewer may need to send work back, do not invent questions or messages: add a decision branch "Needs correction" that leads to a task for the person who started it (same form as the request, with its earlier answers) and then back to the review step. The reviewer's form should have the choice and a required reason.
 - Every step except an end needs "next" (or branches). Every path must reach an end. Use clear outcomes for the end steps.
@@ -80,7 +82,7 @@ ${EXAMPLE}
 
 == MY WORKSPACE ==
 Areas: ${ctx.areas.join(', ') || '(none yet)'}
-Tags for people (Category: Value): ${ctx.tags.join(', ') || '(none yet; invent sensible ones like "Function: Manager" and "Department: Sales")'}
+Tags for people (Category: Value) – the ONLY ones that exist: ${ctx.tags.join(', ') || '(none exist yet)'}
 Person attributes: ${ctx.personFields.length ? ctx.personFields.map(f => f.label + (f.options.length ? ' (' + f.options.join(' / ') + ')' : '')).join('; ') : '(none)'}
 Existing forms and classes (use by name, do not redefine):
 ${existing}

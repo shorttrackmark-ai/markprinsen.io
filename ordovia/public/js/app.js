@@ -247,7 +247,7 @@
     const order = orderSteps(h.graph);
     const steps = order.map(nid => h.steps.find(s => s.id === nid)).filter(s => s && s.type !== 'start');
     const typeLabel = { task: 'Task', decision: 'Decision', action: 'Calculation', record: 'Record', webhook: 'Integration', end: 'End' };
-    main.innerHTML = `<div class="page handbook"><div class="page-head"><div><a class="crumb" href="#/processes">← Processes</a><h1>${esc(h.name)}</h1>
+    main.innerHTML = `<div class="page handbook"><div class="page-head"><div><a class="crumb" href="#/processes">← Processes</a><h1>${FB.org.kind('process')} ${esc(h.name)}</h1>
       <p class="muted">${h.area ? `<a href="#/area/${h.area_id}">${esc(h.area)}</a> · ` : ''}Version ${h.version} · last changed ${esc(fmtDate(h.updated_at))}${h.stats && h.stats.runs ? ` · ${h.stats.runs} runs, avg. ${h.stats.avg_hours ?? '–'} h` : ''} ${FB.org.status(h.status)}</p>
       ${h.reviewDue ? `<p class="small ${h.overdue ? 'warn-text' : 'muted'}">${h.overdue ? '⚠ Review was due' : 'Next review'} ${esc(h.reviewDue)}${h.reviewedAt ? ` · last reviewed ${esc(fmtDate(h.reviewedAt).slice(0, 10))}` : ''}</p>` : ''}</div>
       <div class="actions">${h.canReview ? '<button class="btn" id="hbReview">Mark as reviewed</button>' : ''}${h.canReview ? `<a class="btn" href="#/handbook/${h.id}/insight">Performance</a>` : ''}<button class="btn" data-print>Print</button>${FB.isAdmin() ? `<a class="btn" href="#/admin/flows/${h.id}">Edit flow</a>` : ''}</div></div>
@@ -280,34 +280,45 @@
   // ---------------- data ----------------
   FB.route('/data', async (main) => {
     await FB.loadMeta();
-    const forms = FB.state.meta.forms;
+    const forms = FB.state.meta.forms, admin = FB.isAdmin();
     const st = { q: '', area: '', status: 'live', kind: 'data' };
-    main.innerHTML = `<div class="page"><div class="page-head"><div><h1>Data</h1><p class="muted">Every filled-in form, in one place and ordered by department: open a form to browse, filter and export what was entered (like suppliers or orders), or the objects (like machines, each with its own page).</p></div>${FB.isAdmin() ? '<div class="actions"><button class="btn" id="dtNewForm">+ New form</button><button class="btn primary" id="dtNewClass">+ New class</button></div>' : ''}</div><div id="dtFilters"></div><div id="dtList"></div></div>`;
+    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>Data</h1><p class="muted">Everything people entered, in folders. A <b>class</b> or <b>form</b> is the design; the <b>objects</b> and <b>filled-in forms</b> are what really exists.</p></div>${admin ? '<div class="actions"><button class="btn" id="dtNewForm">+ New form</button><button class="btn primary" id="dtNewClass">+ New class</button></div>' : ''}</div>
+      <details class="legend"><summary>What is the difference between a class, an object and a filled-in form?</summary>
+        <div class="legend-grid"><div><span class="kind kind-design">Class</span> a kind of thing you keep track of, like <b>Machine</b>. It says which fields every machine has.</div>
+        <div><span class="kind kind-instance">Object</span> one actual thing of that class, like <b>Forklift 3</b>. It has its own page, with its history.</div>
+        <div><span class="kind kind-design">Form</span> a set of fields people fill in, like <b>Leave request</b>.</div>
+        <div><span class="kind kind-instance">Filled-in form</span> one form that somebody filled in, like <b>the leave request of Anna on 3 March</b>.</div></div>
+        <p class="small muted">The same goes for processes: a <span class="kind kind-design">Process</span> is the design, a <span class="kind kind-instance">Case</span> is one time it runs.</p></details>
+      <div id="dtFilters"></div><div id="dtExplorer"></div></div>`;
+    const link = (f) => '#/' + (f.is_class ? 'objects' : 'data') + '/' + f.id;
+    const text = (f) => f.name + ' ' + (f.description || '');
+    const kindOk = (f) => st.kind === 'all' || (st.kind === 'step' ? f.kind === 'step' : f.kind !== 'step');
+    let ex = null;
+    const renderItems = (host, items, ctx) => {
+      if (!items.length) { host.innerHTML = '<p class="muted register-empty">Nothing here yet. Filled-in forms and objects show up here as soon as a process collects them, or when you add them.</p>'; return; }
+      const sorted = items.slice().sort((a, b) => a.name.localeCompare(b.name));
+      host.innerHTML = `<div class="table-wrap"><table class="grid register"><thead><tr><th>Name</th><th>Contains</th><th>What it is for</th><th>You can see</th><th>You can add</th><th></th></tr></thead><tbody>${sorted.map(f => `<tr class="clickable" data-href="${link(f)}" ${admin ? `data-drag="${f.id}" draggable="true"` : ''}>
+        <td>${FB.org.kind(f.is_class ? 'class' : 'form')} <a href="${link(f)}"><b>${esc(f.name)}</b></a> ${FB.org.status(f.status)}${ctx.searching && ctx.path(f) ? `<div class="small muted">in ${esc(ctx.path(f))}</div>` : ''}</td>
+        <td>${f.is_class ? `${FB.org.kind('object')} <b>${f.records}</b> ${f.records === 1 ? 'object' : 'objects'}` : `${FB.org.kind('filled')} <b>${f.records}</b> ${f.records === 1 ? 'filled-in form' : 'filled-in forms'}`}</td>
+        <td class="clip">${esc(f.description || '')}</td><td>${f.canView ? 'All' : 'Your own'}</td><td>${f.canAdd ? 'Yes' : '–'}</td>
+        <td class="actions-cell">${admin ? `<button class="btn small ghost" data-move="${f.id}">Move…</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+      $$('tr[data-href]', host).forEach(tr => tr.onclick = (e) => { if (!e.target.closest('a, button')) location.hash = tr.dataset.href; });
+    };
+    FB.org.filters($('#dtFilters', main), st, { status: admin, placeholder: 'Search data…' }, () => ex && ex.refresh());
+    const kindSel = document.createElement('select'); kindSel.setAttribute('aria-label', 'Show');
+    kindSel.innerHTML = '<option value="data">Classes and forms</option><option value="step">Forms used only inside processes</option><option value="all">Everything</option>';
+    kindSel.onchange = () => { st.kind = kindSel.value; ex.refresh(); }; $('.filters', main).appendChild(kindSel);
     const nc = $('#dtNewClass', main); if (nc) nc.onclick = () => FB.newClass();
     const nf = $('#dtNewForm', main); if (nf) nf.onclick = () => FB.org.newItem('New form', { placeholder: 'e.g. Expense details' }, async ({ name, area_id }) => { const r = await api.post('/admin/forms', { name, area_id }); await FB.loadMeta(); FB.go('#/admin/forms/' + r.id); });
-    const draw = () => {
-      const shown = forms.filter(f => FB.org.match(f, st, f.name + ' ' + (f.description || '')) && (st.kind === 'all' || (st.kind === 'step' ? f.kind === 'step' : f.kind !== 'step')));
-      const link = (f) => '#/' + (f.is_class ? 'objects' : 'data') + '/' + f.id;
-      $('#dtList', main).innerHTML = shown.length ? FB.org.group(shown, f => f.area_id).map(g => `<section class="area-block"><h2>${g.area ? `<a class="area-link" href="#/area/${g.area.id}">${FB.org.chip(g.area.id)}</a>` : '<span class="muted">No department</span>'} <span class="count">${g.items.length}</span></h2>
-        <div class="table-wrap"><table class="grid register"><thead><tr><th>Form</th><th>What it is for</th><th>You can see</th><th>You can add</th></tr></thead><tbody>${g.items.map(f => `<tr class="clickable" data-href="${link(f)}"><td><a href="${link(f)}"><b>${esc(f.name)}</b></a> ${f.is_class ? '<span class="tag">objects</span>' : ''} ${FB.org.status(f.status)}</td><td class="clip">${esc(f.description || '')}</td><td>${f.canView ? 'All records' : 'Your records'}</td><td>${f.canAdd ? 'Yes' : '–'}</td></tr>`).join('')}</tbody></table></div></section>`).join('')
-        : '<p class="muted register-empty">Nothing here yet. Filled-in forms show up here, per form, as soon as a process collects them.</p>';
-      $$('tr[data-href]', main).forEach(tr => tr.onclick = (e) => { if (!e.target.closest('a, button')) location.hash = tr.dataset.href; });
-    };
-    FB.org.filters($('#dtFilters', main), st, { status: FB.isAdmin(), placeholder: 'Search data…' }, draw);
-    {   // filled-in forms and objects first; forms that only exist as process steps one click away
-      const kindSel = document.createElement('select'); kindSel.setAttribute('aria-label', 'Show');
-      kindSel.innerHTML = '<option value="data">Filled-in forms and objects</option><option value="step">Forms used only inside processes</option><option value="all">Everything</option>';
-      kindSel.onchange = () => { st.kind = kindSel.value; draw(); }; $('.filters', main).appendChild(kindSel);
-    }
-    draw();
+    ex = await FB.explorer($('#dtExplorer', main), { section: 'data', noun: 'items', root: 'All data', items: forms, visible: (f) => FB.org.match(f, st, text(f)) && kindOk(f), searching: () => !!st.q, renderItems, onChanged: async () => { await FB.loadMeta(); FB.render(); } });
   });
 
   FB.route('/data/:id', async (main, { id }) => {
     let res = await api.get(`/forms/${Number(id)}/records`);
     const form = formById(id) || res.form;
     let q = '';
-    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><a class="crumb" href="#/data">← Data</a><h1>${esc(form.name)} <span class="count" id="dCount"></span></h1>
-      <p class="muted small">${res.scope === 'all' ? 'All records' : 'Only your own records'} · SQL view <code>form_${esc(form.slug)}</code></p></div>
+    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><a class="crumb" href="#/data">← Data</a><h1>${FB.org.kind('form')} ${esc(form.name)} <span class="count" id="dCount"></span></h1>
+      <p class="kind-strip instance">The rows below are <b>filled-in forms</b>: what people really entered with the form <b>${esc(form.name)}</b>.</p><p class="muted small">${res.scope === 'all' ? 'All records' : 'Only your own records'} · SQL view <code>form_${esc(form.slug)}</code></p></div>
       <div class="actions"><input type="search" id="dSearch" placeholder="Search…"><button class="btn" id="dCsv">Export CSV</button>
       ${FB.isAdmin() ? `<a class="btn" href="#/admin/forms/${form.id}">Edit form</a>` : ''}${res.canAdd ? '<button class="btn primary" id="dNew">+ New record</button>' : ''}</div></div>
       <div id="dTable"></div></div>`;

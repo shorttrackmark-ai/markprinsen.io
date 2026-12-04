@@ -26,37 +26,34 @@
     const st = { q: '', area: '', status: 'live' };
 
     main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>Processes</h1>
-      <p class="muted">How the company works, by department. Open a process to see how it runs, or start it.</p></div>
+      <p class="muted">How the company works, in folders. Open a process to see how it runs, or start it.</p></div>
       ${admin ? '<div class="actions"><a class="btn" href="#/admin/templates">From a template</a><a class="btn" href="#/admin/ai">Describe with AI</a><button class="btn primary" id="npProc">+ New process</button></div>' : ''}</div>
-      ${tabs('processes')}<div id="prFilters"></div><div id="prList"></div>
-      ${admin ? '<p class="small muted">Departments decide where a process is shown. <a href="#/admin/areas">Manage departments</a></p>' : ''}</div>`;
+      ${tabs('processes')}<div id="prFilters"></div><div id="prExplorer"></div>
+      ${admin ? '<p class="small muted">Folders are for finding things; departments say who a process belongs to. <a href="#/admin/areas">Manage departments</a></p>' : ''}</div>`;
 
-    const row = (f) => {
+    const row = (f, ctx) => {
       const go = startable.has(f.id) && f.status === 'active';
-      return `<tr class="clickable" data-href="#/handbook/${f.id}"><td><a href="#/handbook/${f.id}"><b>${esc(f.name)}</b></a> ${Org.status(f.status)}
-          <div class="small muted clip">${esc((f.doc && f.doc.purpose) || f.description || '')}</div></td>
-        <td>${Org.cell.person(f)}</td>
+      return `<tr class="clickable" data-href="#/handbook/${f.id}" ${admin ? `data-drag="${f.id}" draggable="true"` : ''}><td><a href="#/handbook/${f.id}"><b>${esc(f.name)}</b></a> ${Org.status(f.status)}
+          <div class="small muted clip">${esc((f.doc && f.doc.purpose) || f.description || '')}</div>${ctx.searching && ctx.path(f) ? `<div class="small muted">in ${esc(ctx.path(f))}</div>` : ''}</td>
+        <td>${f.area_id ? Org.chip(f.area_id) : '<span class="muted">–</span>'}</td><td>${Org.cell.person(f)}</td>
         ${admin ? `<td class="num">${f.steps}</td><td class="num">${f.running ? `<a href="#/cases?flow=${f.id}">${f.running}</a>` : '<span class="muted">0</span>'}</td>
           <td>${f.issues ? `<span class="warn-text">${f.issues} issue${f.issues === 1 ? '' : 's'}</span>` : '<span class="ok-text">ready</span>'}${f.overdue ? ' · <span class="warn-text">review due</span>' : ''}</td>` : ''}
-        <td class="actions-cell">${go ? `<button class="btn small primary" data-start="${f.id}">Start</button> ` : ''}${admin ? `<a class="btn small" href="#/admin/flows/${f.id}">Edit</a>` : ''}</td></tr>`;
+        <td class="actions-cell">${go ? `<button class="btn small primary" data-start="${f.id}">Start</button> ` : ''}${admin ? `<a class="btn small" href="#/admin/flows/${f.id}">Edit</a> <button class="btn small ghost" data-move="${f.id}">Move…</button>` : ''}</td></tr>`;
     };
-    const draw = () => {
-      const shown = list.filter(f => Org.match(f, st, [f.name, f.description, f.doc && f.doc.purpose, f.owner].join(' ')));
-      const host = $('#prList', main);
-      if (!shown.length) {
-        host.innerHTML = list.length ? '<p class="muted register-empty">No processes match.</p>'
-          : `<div class="empty-state card"><p>No processes yet.</p>${admin ? '<p><a class="btn primary" href="#/admin/templates">Start from a template</a> <button class="btn" id="npProc2">+ New process</button></p>' : '<p class="muted">Ask an administrator to set them up.</p>'}</div>`;
-        const b2 = $('#npProc2', main); if (b2) b2.onclick = newProcess;
-        return;
-      }
-      const head = `<thead><tr><th>Process</th><th>Owner</th>${admin ? '<th class="num">Steps</th><th class="num">Running</th><th>Check</th>' : ''}<th></th></tr></thead>`;
-      host.innerHTML = Org.group(shown, f => f.area_id).map(g => `<section class="area-block"><h2>${g.area ? `<a class="area-link" href="#/area/${g.area.id}">${Org.chip(g.area.id)}</a>` : '<span class="muted">No department</span>'} <span class="count">${g.items.length}</span></h2>
-        <div class="table-wrap"><table class="grid register">${head}<tbody>${g.items.map(row).join('')}</tbody></table></div></section>`).join('');
+    const text = (f) => [f.name, f.description, f.doc && f.doc.purpose, f.owner].join(' ');
+    let ex = null;
+    const renderItems = (host, items, ctx) => {
+      if (!items.length) { host.innerHTML = list.length ? `<p class="muted register-empty">${ctx.searching || list.some(f => Org.match(f, st, text(f))) ? 'Nothing in this folder.' : 'No processes match.'}</p>`
+        : `<div class="empty-state card"><p>No processes yet.</p>${admin ? '<p><a class="btn primary" href="#/admin/templates">Start from a template</a> <button class="btn" id="npProc2">+ New process</button></p>' : '<p class="muted">Ask an administrator to set them up.</p>'}</div>`;
+        const b2 = $('#npProc2', host); if (b2) b2.onclick = () => newProcess(); return; }
+      const sorted = items.slice().sort((a, b) => a.name.localeCompare(b.name));
+      host.innerHTML = `<div class="table-wrap"><table class="grid register"><thead><tr><th>Process</th><th>Department</th><th>Owner</th>${admin ? '<th class="num">Steps</th><th class="num">Running</th><th>Check</th>' : ''}<th></th></tr></thead><tbody>${sorted.map(f => row(f, ctx)).join('')}</tbody></table></div>`;
       $$('[data-start]', host).forEach(b => b.onclick = (e) => { e.stopPropagation(); Org.start(startable.get(Number(b.dataset.start)), b); });
       $$('tr[data-href]', host).forEach(tr => tr.onclick = (e) => { if (!e.target.closest('a, button')) location.hash = tr.dataset.href; });
     };
+    const draw = () => { if (ex) ex.refresh(); };
     Org.filters($('#prFilters', main), st, { status: admin, placeholder: 'Search processes…' }, draw);
-    draw();
+    ex = await FB.explorer($('#prExplorer', main), { section: 'process', noun: 'processes', root: 'All processes', items: list, visible: (f) => Org.match(f, st, text(f)), searching: () => !!st.q, renderItems, onChanged: () => FB.render() });
     const newProcess = () => Org.newItem('New process', { placeholder: 'e.g. Expense claim', area_id: st.area && st.area !== 'none' ? Number(st.area) : null },
       async ({ name, area_id }) => { const r = await api.post('/admin/flows', { name, area_id }); FB.go('#/admin/flows/' + r.id); });
     const np = $('#npProc', main); if (np) np.onclick = newProcess;
@@ -68,7 +65,7 @@
     const rows = flowId ? rows0.filter(r => r.flow_id === flowId) : rows0;
     const flowName = flowId && rows0.find(r => r.flow_id === flowId) ? rows0.find(r => r.flow_id === flowId).flow : '';
     const base = '#/cases' + (flowId ? '?flow=' + flowId + '&' : '?');
-    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>Cases</h1><p class="muted">Every time someone starts a process, a case is created. Here you can follow each one.${flowName ? ` <b>${esc(flowName)}</b> <a href="#/cases">show all</a>` : ''}</p></div>
+    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>${Org.kind('case')} Cases</h1><p class="muted">The <b>process</b> is the design; every time someone starts it, a <b>case</b> is created. Here you can follow each one.${flowName ? ` <b>${esc(flowName)}</b> <a href="#/cases">show all</a>` : ''}</p></div>
       <div class="seg">${['', 'running', 'done', 'stuck'].map(s => `<button class="${s === status ? 'on' : ''}" data-s="${s}">${s || 'all'}</button>`).join('')}</div></div>
       ${tabs('cases')}<div class="filters"><input type="search" id="csQ" placeholder="Search cases…"></div><div id="csList"></div></div>`;
     const dur = (h) => (h == null ? '–' : h < 1 ? '< 1 h' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' days');

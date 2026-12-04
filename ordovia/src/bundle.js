@@ -54,13 +54,14 @@ export function planBundle(b, ctx) {
     if (!t || !t.category || !t.value) { err(where + ': “' + s + '” is not a tag; write it as “Category: Value”, e.g. “Function: Manager”.'); return null; }
     const found = ctx.tags.find(x => norm(x.category) === norm(t.category) && norm(x.value) === norm(t.value));
     const canon = found ? found.category + ': ' + found.value : t.category + ': ' + t.value;
-    if (!found && !tagSeen.has(norm(canon))) { tagSeen.add(norm(canon)); tagsToCreate.push({ category: t.category, value: t.value }); }
+    if (!found && !tagSeen.has(norm(canon))) { tagSeen.add(norm(canon)); tagsToCreate.push({ category: t.category, value: t.value }); warn('The tag “' + canon + '” does not exist yet in your workspace (' + where + '). It will be created if you continue; check that this is really what you want.'); }
     return canon;
   };
 
   // ---- area
   const areaName = str(b.area, 80);
   const area = areaName ? { name: (ctx.areas.find(a => norm(a.name) === norm(areaName)) || {}).name || areaName, id: (ctx.areas.find(a => norm(a.name) === norm(areaName)) || {}).id || null } : null;
+  if (area && !area.id) warn('The department “' + area.name + '” does not exist yet. It will be created if you continue.');
 
   // ---- forms
   const forms = [], formNames = new Map();   // normalised name -> entry

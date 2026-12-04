@@ -24,7 +24,7 @@
     const d = await api.get('/objects/' + Number(fid));
     const form = d.form;
     const cols = form.fields.filter(f => !['heading', 'file', 'textarea', 'calc'].includes(f.type)).slice(1, 8);
-    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><a class="crumb" href="#/data">← Data</a><h1>${esc(form.name)}</h1>${form.description ? `<p class="muted">${esc(form.description)}</p>` : ''}</div>
+    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><a class="crumb" href="#/data">← Data</a><h1>${FB.org.kind('class')} ${esc(form.name)}</h1><p class="kind-strip">This is the <b>class</b> (the design). Below are its <b>objects</b>: the real things.</p>${form.description ? `<p class="muted">${esc(form.description)}</p>` : ''}</div>
       <div class="actions"><a class="btn" href="#/data/${form.id}">Table view</a>${FB.isAdmin() ? `<a class="btn" href="#/admin/forms/${form.id}">Edit class</a>` : ''}${d.canAdd ? `<button class="btn primary" id="obNew">+ New ${esc(form.name.toLowerCase())}</button>` : ''}</div></div>
       <div class="filters"><input type="search" id="obSearch" placeholder="Search ${esc(form.name.toLowerCase())}…"></div><div id="obTable"></div></div>`;
     let q = '';
@@ -50,7 +50,7 @@
   FB.route('/objects/:fid/:id', async (main, { fid, id }) => {
     const d = await api.get(`/objects/${Number(fid)}/${Number(id)}`);
     const { form, object: o } = d;
-    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><a class="crumb" href="#/objects/${form.id}">← ${esc(form.name)}</a><h1>${esc(o.label)}</h1>
+    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><a class="crumb" href="#/objects/${form.id}">← ${esc(form.name)}</a><h1>${FB.org.kind('object')} ${esc(o.label)}</h1><p class="kind-strip instance">One <b>object</b> of the class <a href="#/objects/${form.id}">${esc(form.name)}</a>. The class says which fields it has.</p>
       <p class="muted">${esc(form.name)} #${o.id} · added ${esc(fmtDate(o.created_at))}${o.who ? ' by ' + esc(o.who) : ''}${o.updated_at ? ` · changed ${esc(fmtDate(o.updated_at))}` : ''}</p></div>
       <div class="actions">${d.startable.map(f => `<button class="btn primary" data-start="${f.id}">${esc(f.name)}</button>`).join('')}${d.canEdit ? '<button class="btn" id="obEdit">Edit</button>' : ''}</div></div>
       <div class="two-col"><div><h2>Attributes</h2><div class="card" id="obAttr"><dl class="summary">${attributes(form, o.data)}</dl></div>

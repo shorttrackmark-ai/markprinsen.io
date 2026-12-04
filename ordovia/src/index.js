@@ -547,6 +547,7 @@ route('POST', '/api/client-error', async (c) => {
 // ---------------------------------------------------------------- shared lookups
 route('GET', '/api/meta', async (c) => {
   const D = await c.dir(), forms = await c.forms();
+  const recordCounts = Object.fromEntries((await all(c.db, 'SELECT form_id, COUNT(*) AS n FROM submissions GROUP BY form_id')).map(r => [r.form_id, r.n]));
   // what each form is for: an object class, a register (data worth browsing), or a form that only exists as a step of a process
   const stepForms = new Set(), recordTargets = new Set();
   for (const fl of await all(c.db, "SELECT graph FROM flows WHERE status != 'archived'")) for (const n of parse(fl.graph, { nodes: [] }).nodes) { if (!n.formId) continue; if (n.type === 'record') recordTargets.add(Number(n.formId)); else if (n.type === 'task' || n.type === 'start') stepForms.add(Number(n.formId)); }
@@ -559,7 +560,7 @@ route('GET', '/api/meta', async (c) => {
     areas: await all(c.db, 'SELECT id, name, description, color, owner_id FROM areas ORDER BY name'),
     documents: await all(c.db, "SELECT id, name, kind, area_id, status FROM documents WHERE status != 'archived' ORDER BY name"),
     personFields: await personFields(c),
-    forms: forms.filter(f => f.status !== 'archived' || c.user.is_admin).map(f => ({ id: f.id, name: f.name, slug: f.slug, description: f.description, fields: f.fields, retired: f.retired, version: f.version, checks: f.checks, area_id: f.area_id, status: f.status, is_class: !!f.is_class, kind: kindOf(f), canView: canViewForm(c.user, D, f), canAdd: f.status === 'archived' ? false : canAddForm(c.user, D, f) })),
+    forms: forms.filter(f => f.status !== 'archived' || c.user.is_admin).map(f => ({ id: f.id, name: f.name, slug: f.slug, description: f.description, fields: f.fields, retired: f.retired, version: f.version, folder_id: f.folder_id || null, records: recordCounts[f.id] || 0, checks: f.checks, area_id: f.area_id, status: f.status, is_class: !!f.is_class, kind: kindOf(f), canView: canViewForm(c.user, D, f), canAdd: f.status === 'archived' ? false : canAddForm(c.user, D, f) })),
     openTasks: (await openTasksFor(c, c.user.id)).length,
   };
 });
@@ -925,10 +926,10 @@ route('DELETE', '/api/records/:id', async (c, { id }) => { await c.db.batch([c.d
 
 // ---------------------------------------------------------------- handbook (process documentation)
 route('GET', '/api/handbook', async (c) => {
-  const rows = await all(c.db, `SELECT f.id, f.name, f.description, f.doc, f.version, f.updated_at, f.graph, f.area_id, f.status, f.owner_id, f.review_months, f.reviewed_at, p.name AS owner_name
+  const rows = await all(c.db, `SELECT f.id, f.name, f.description, f.doc, f.version, f.updated_at, f.graph, f.area_id, f.status, f.owner_id, f.review_months, f.reviewed_at, f.folder_id, p.name AS owner_name
     FROM flows f LEFT JOIN persons p ON p.id = f.owner_id WHERE f.status = 'active' OR (? = 1 AND f.status != 'archived') ORDER BY f.name`, c.user.is_admin ? 1 : 0);
   return rows.map(f => { const g = parse(f.graph, { nodes: [] }), due = reviewDueAt(f); return { id: f.id, name: f.name, description: f.description, doc: parse(f.doc, {}), version: f.version, updated_at: f.updated_at,
-    area_id: f.area_id, status: f.status, owner: f.owner_name || '', reviewDue: due, overdue: !!(due && due < now().slice(0, 10)), steps: g.nodes.filter(n => n.type === 'task').length }; });
+    area_id: f.area_id, folder_id: f.folder_id || null, status: f.status, owner: f.owner_name || '', reviewDue: due, overdue: !!(due && due < now().slice(0, 10)), steps: g.nodes.filter(n => n.type === 'task').length }; });
 });
 route('GET', '/api/handbook/:id', async (c, { id }) => {
   const f = await first(c.db, 'SELECT f.*, p.name AS owner_name, a.name AS area_name FROM flows f LEFT JOIN persons p ON p.id = f.owner_id LEFT JOIN areas a ON a.id = f.area_id WHERE f.id = ?', Number(id));
@@ -966,7 +967,7 @@ route('POST', '/api/flows/:id/review', async (c, { id }) => {
 route('GET', '/api/dashboards', async (c) => {
   const D = await c.dir();
   return (await all(c.db, 'SELECT * FROM dashboards ORDER BY name')).map(d => ({ ...d, widgets: parse(d.widgets, []), access: parse(d.access, {}) }))
-    .filter(d => tagRule(c.user, D, d.access.viewTags) && (d.status !== 'archived' || c.user.is_admin)).map(d => ({ id: d.id, name: d.name, widgets: d.widgets.length, area_id: d.area_id, status: d.status, owner_id: d.owner_id, updated_at: d.updated_at }));
+    .filter(d => tagRule(c.user, D, d.access.viewTags) && (d.status !== 'archived' || c.user.is_admin)).map(d => ({ id: d.id, name: d.name, widgets: d.widgets.length, area_id: d.area_id, folder_id: d.folder_id || null, status: d.status, owner_id: d.owner_id, updated_at: d.updated_at }));
 });
 route('GET', '/api/dashboards/:id', async (c, { id }) => {
   const d = await first(c.db, 'SELECT * FROM dashboards WHERE id = ?', Number(id));
@@ -1006,7 +1007,7 @@ route('DELETE', '/api/admin/dashboards/:id', async (c, { id }) => {
 route('GET', '/api/admin/forms', async (c) => {
   const counts = Object.fromEntries((await all(c.db, 'SELECT form_id, count(*) AS n FROM submissions GROUP BY form_id')).map(r => [r.form_id, r.n]));
   const flows = (await all(c.db, 'SELECT name, graph, status FROM flows')).map(fl => ({ name: fl.name, status: fl.status, forms: new Set(parse(fl.graph, { nodes: [] }).nodes.map(n => Number(n.formId)).filter(Boolean)) }));
-  return (await c.forms()).map(f => ({ id: f.id, name: f.name, slug: f.slug, description: f.description, fields: f.fields.length, records: counts[f.id] || 0, updated_at: f.updated_at, area_id: f.area_id, status: f.status, owner_id: f.owner_id, is_class: !!f.is_class,
+  return (await c.forms()).map(f => ({ id: f.id, name: f.name, slug: f.slug, description: f.description, fields: f.fields.length, records: counts[f.id] || 0, updated_at: f.updated_at, area_id: f.area_id, folder_id: f.folder_id || null, status: f.status, owner_id: f.owner_id, is_class: !!f.is_class,
     usedIn: flows.filter(fl => fl.status !== 'archived' && fl.forms.has(f.id)).length }));
 }, { admin: true });
 route('GET', '/api/admin/forms/:id', async (c, { id }) => {
@@ -1132,7 +1133,7 @@ route('GET', '/api/admin/flows', async (c) => {
   return (await all(c.db, 'SELECT * FROM flows ORDER BY name')).map(f => {
     const g = parse(f.graph, { nodes: [], edges: [] }), due = reviewDueAt(f);
     return { id: f.id, name: f.name, description: f.description, version: f.version, steps: g.nodes.length, issues: FB.logic.lintFlow(g, forms, allForms).length, runs: stats[f.id]?.n || 0, running: stats[f.id]?.r || 0,
-      area_id: f.area_id, status: f.status, owner_id: f.owner_id, reviewDue: due, overdue: !!(due && due < now().slice(0, 10)), updated_at: f.updated_at,
+      area_id: f.area_id, folder_id: f.folder_id || null, status: f.status, owner_id: f.owner_id, reviewDue: due, overdue: !!(due && due < now().slice(0, 10)), updated_at: f.updated_at,
       startForm: (startNode(g) || {}).formId || null, publicToken: (startNode(g) || {}).publicEnabled ? (startNode(g) || {}).publicToken || null : null };
   });
 }, { admin: true });
@@ -1671,6 +1672,124 @@ route('GET', '/api/v1/openapi.json', async (c) => {
   return new Response(JSON.stringify(spec, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=300', 'content-disposition': 'inline; filename="ordovia-api.swagger.json"' } });
 }, { public: true, noCompany: true });
 
+// ---------------------------------------------------------------- folders: a tree of any depth per section, like Explorer
+const SECTIONS = { process: 'flows', data: 'forms', file: 'documents', dashboard: 'dashboards' };
+const sectionOf = (v) => { if (!SECTIONS[String(v)]) throw new HttpError(400, 'Unknown section'); return String(v); };
+const cleanName = (v) => String(v || '').trim().replace(/\s+/g, ' ').replace(/[\/\\]/g, '-').slice(0, 60);
+const loadFolders = (c, section) => all(c.db, 'SELECT id, parent_id, name, sort FROM folders WHERE section = ? ORDER BY sort, name COLLATE NOCASE', section);
+/** id -> "A / B / C" */
+function folderPaths(rows) {
+  const by = new Map(rows.map(r => [r.id, r])), out = new Map();
+  for (const r of rows) { const parts = []; let cur = r, guard = 0; while (cur && guard++ < 50) { parts.unshift(cur.name); cur = cur.parent_id ? by.get(cur.parent_id) : null; } out.set(r.id, parts.join(' / ')); }
+  return out;
+}
+/** Is `ancestor` the folder itself or one of its parents? (moving a folder into its own subtree is not allowed) */
+function isInside(rows, id, ancestor) { const by = new Map(rows.map(r => [r.id, r])); let cur = by.get(id), guard = 0; while (cur && guard++ < 50) { if (cur.id === ancestor) return true; cur = cur.parent_id ? by.get(cur.parent_id) : null; } return false; }
+async function checkFolder(c, section, id) {
+  if (id == null || id === '') return null;
+  const f = await first(c.db, 'SELECT id FROM folders WHERE id = ? AND section = ?', Number(id), section);
+  if (!f) throw new HttpError(404, 'Folder not found');
+  return f.id;
+}
+/** Find or make the folder for a path like "Quality / ISO 9001" (at most four levels). */
+async function folderForPath(c, section, path) {
+  let parent = null;
+  for (const raw of String(path || '').split('/').slice(0, 4)) {
+    const name = cleanName(raw); if (!name) continue;
+    let f = await first(c.db, 'SELECT id FROM folders WHERE section = ? AND name = ? COLLATE NOCASE AND ' + (parent ? 'parent_id = ?' : 'parent_id IS NULL'), ...[section, name].concat(parent ? [parent] : []));
+    if (!f) f = { id: await run(c.db, 'INSERT INTO folders(section, parent_id, name, created_at) VALUES (?,?,?,?)', section, parent, name, now()) };
+    parent = f.id;
+  }
+  return parent;
+}
+route('GET', '/api/folders', async (c) => ({ folders: await loadFolders(c, sectionOf(c.url.searchParams.get('section'))) }));
+route('POST', '/api/admin/folders', async (c) => {
+  const b = await c.body(), section = sectionOf(b.section), name = cleanName(b.name);
+  if (!name) throw new HttpError(400, 'Give the folder a name');
+  const parent = await checkFolder(c, section, b.parent_id);
+  const dup = await first(c.db, 'SELECT 1 FROM folders WHERE section = ? AND name = ? COLLATE NOCASE AND ' + (parent ? 'parent_id = ?' : 'parent_id IS NULL'), ...[section, name].concat(parent ? [parent] : []));
+  if (dup) throw new HttpError(409, 'There is already a folder with this name here.');
+  const id = await run(c.db, 'INSERT INTO folders(section, parent_id, name, created_at) VALUES (?,?,?,?)', section, parent, name, now());
+  c.note(name, section + ' folder created');
+  return { id };
+}, { admin: true });
+route('PUT', '/api/admin/folders/:id', async (c, { id }) => {
+  const f = await first(c.db, 'SELECT * FROM folders WHERE id = ?', Number(id));
+  if (!f) throw new HttpError(404, 'Folder not found');
+  const b = await c.body(), rows = await loadFolders(c, f.section);
+  const name = b.name === undefined ? f.name : cleanName(b.name);
+  if (!name) throw new HttpError(400, 'Give the folder a name');
+  const parent = b.parent_id === undefined ? f.parent_id : await checkFolder(c, f.section, b.parent_id);
+  if (parent && isInside(rows, parent, f.id)) throw new HttpError(400, 'A folder cannot be moved into itself.');
+  const dup = await first(c.db, 'SELECT 1 FROM folders WHERE section = ? AND name = ? COLLATE NOCASE AND id != ? AND ' + (parent ? 'parent_id = ?' : 'parent_id IS NULL'), ...[f.section, name, f.id].concat(parent ? [parent] : []));
+  if (dup) throw new HttpError(409, 'There is already a folder with this name here.');
+  await run(c.db, 'UPDATE folders SET name = ?, parent_id = ? WHERE id = ?', name, parent, f.id);
+  c.note(name, b.parent_id !== undefined ? 'folder moved' : 'folder renamed');
+  return { ok: true };
+}, { admin: true });
+// deleting a folder never deletes what is in it: the contents move up one level
+route('DELETE', '/api/admin/folders/:id', async (c, { id }) => {
+  const f = await first(c.db, 'SELECT * FROM folders WHERE id = ?', Number(id));
+  if (!f) throw new HttpError(404, 'Folder not found');
+  const table = SECTIONS[f.section];
+  await c.db.batch([
+    c.db.prepare(`UPDATE ${table} SET folder_id = ? WHERE folder_id = ?`).bind(f.parent_id, f.id),
+    c.db.prepare('UPDATE folders SET parent_id = ? WHERE parent_id = ?').bind(f.parent_id, f.id),
+    c.db.prepare('DELETE FROM folders WHERE id = ?').bind(f.id),
+  ]);
+  c.note(f.name, 'folder deleted; its contents moved up');
+  return { ok: true };
+}, { admin: true });
+route('POST', '/api/admin/folders/move', async (c) => {
+  const b = await c.body(), section = sectionOf(b.section), table = SECTIONS[section];
+  const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Number.isInteger).slice(0, 500);
+  if (!ids.length) throw new HttpError(400, 'Nothing to move');
+  const target = await checkFolder(c, section, b.folder_id);
+  const paths = folderPaths(await loadFolders(c, section));
+  await c.db.batch(ids.map(i => c.db.prepare(`UPDATE ${table} SET folder_id = ?${section === 'file' ? ', folder = ?' : ''} WHERE id = ?`).bind(...[target].concat(section === 'file' ? [target ? paths.get(target) : null] : [], [i]))));
+  c.note(ids.length + ' item' + (ids.length === 1 ? '' : 's'), 'moved to ' + (target ? paths.get(target) : 'the top'));
+  return { moved: ids.length };
+}, { admin: true });
+// one click: a folder per department, and everything of that department inside it
+route('POST', '/api/admin/folders/from-areas', async (c) => {
+  let made = 0, filed = 0;
+  for (const [section, table] of Object.entries(SECTIONS)) {
+    for (const a of await all(c.db, 'SELECT id, name FROM areas ORDER BY name')) {
+      const n = (await first(c.db, `SELECT COUNT(*) AS n FROM ${table} WHERE area_id = ? AND folder_id IS NULL`, a.id)).n;
+      if (!n) continue;
+      let f = await first(c.db, 'SELECT id FROM folders WHERE section = ? AND parent_id IS NULL AND name = ? COLLATE NOCASE', section, a.name);
+      if (!f) { f = { id: await run(c.db, 'INSERT INTO folders(section, parent_id, name, created_at) VALUES (?,?,?,?)', section, null, cleanName(a.name), now()) }; made++; }
+      await run(c.db, `UPDATE ${table} SET folder_id = ? WHERE area_id = ? AND folder_id IS NULL`, f.id, a.id); filed += n;
+    }
+  }
+  const paths = folderPaths(await loadFolders(c, 'file'));
+  for (const [fid, p] of paths) await run(c.db, 'UPDATE documents SET folder = ? WHERE folder_id = ?', p, fid);
+  c.note('folders from departments', made + ' folders made, ' + filed + ' items filed');
+  return { made, filed };
+}, { admin: true });
+// browsing for a link: one folder at a time (or a search over everything), a page at a time, so thousands of items stay usable
+route('GET', '/api/browse', async (c) => {
+  const q = c.url.searchParams, section = sectionOf(q.get('section')), text = (q.get('q') || '').trim(), pat = likePattern(text);
+  const folder = q.get('folder') ? Number(q.get('folder')) : null, offset = Math.max(0, Number(q.get('offset')) || 0), limit = Math.min(60, Math.max(1, Number(q.get('limit')) || 30));
+  const rows = await loadFolders(c, section), paths = folderPaths(rows), by = new Map(rows.map(r => [r.id, r]));
+  const crumbs = []; for (let cur = folder ? by.get(folder) : null, g = 0; cur && g++ < 50; cur = cur.parent_id ? by.get(cur.parent_id) : null) crumbs.unshift({ id: cur.id, name: cur.name });
+  const where = text ? '' : (folder ? 'AND x.folder_id = ?' : 'AND x.folder_id IS NULL'), args = text ? [] : (folder ? [folder] : []);
+  let items = [], total = 0;
+  if (section === 'file') {
+    const base = `FROM documents x LEFT JOIN document_versions v ON v.document_id = x.id AND v.version = x.version LEFT JOIN files f ON f.id = v.file_id WHERE x.status = 'active' ${text ? "AND (x.name LIKE ?1 ESCAPE '\\' OR x.description LIKE ?1 ESCAPE '\\')" : where}`;
+    total = (await first(c.db, `SELECT COUNT(*) AS n ${base}`, ...(text ? [pat] : args))).n;
+    items = (await all(c.db, `SELECT x.id, x.name, x.kind, x.folder_id, f.id AS file_id, f.mime, f.size ${base} ORDER BY x.name COLLATE NOCASE LIMIT ${limit} OFFSET ${offset}`, ...(text ? [pat] : args)))
+      .map(d => ({ type: 'document', id: d.id, label: d.name, kind: DOC_KIND_LABEL[d.kind] || 'Document', image: d.mime && /^image\//.test(d.mime) ? d.file_id : null, size: d.size, path: d.folder_id ? paths.get(d.folder_id) : '' }));
+  } else if (section === 'process') {
+    const base = `FROM flows x WHERE x.status = 'active' ${text ? "AND x.name LIKE ?1 ESCAPE '\\'" : where}`;
+    total = (await first(c.db, `SELECT COUNT(*) AS n ${base}`, ...(text ? [pat] : args))).n;
+    items = (await all(c.db, `SELECT x.id, x.name, x.graph, x.folder_id ${base} ORDER BY x.name COLLATE NOCASE LIMIT ${limit} OFFSET ${offset}`, ...(text ? [pat] : args)))
+      .map(f => ({ type: 'flow', id: f.id, label: f.name, kind: 'Process', steps: parse(f.graph, { nodes: [] }).nodes.filter(n => !['start', 'end'].includes(n.type)).map(n => ({ id: n.id, name: n.name })), path: f.folder_id ? paths.get(f.folder_id) : '' }));
+  }
+  const children = text ? [] : rows.filter(r => (r.parent_id || null) === (folder || null)).map(r => ({ id: r.id, name: r.name }));
+  return { section, folder, path: crumbs, folders: children, items, total, offset, limit };
+});
+
 // ---------------------------------------------------------------- the public example (its own database, DB_DEMO)
 const PERSONAS = { admin: DEMO_ADMIN.email, anna: 'anna@example.com', bram: 'bram@example.com', sanne: 'sanne@example.com', carla: 'carla@example.com', daan: 'daan@example.com', eva: 'eva@example.com' };
 async function ensureDemoData(c) {
@@ -1892,7 +2011,7 @@ route('POST', '/api/admin/flows/:id/test', async (c, { id }) => {
 async function docsByIds(c, ids, sections) {
   ids = (ids || []).map(Number).filter(Number.isInteger);
   if (!ids.length) return [];
-  const rows = await all(c.db, `SELECT d.id, d.name, d.kind, d.folder, d.version, f.id AS file_id, f.name AS file_name, f.size, f.mime FROM documents d
+  const rows = await all(c.db, `SELECT d.id, d.name, d.kind, d.folder, d.folder_id, d.version, f.id AS file_id, f.name AS file_name, f.size, f.mime FROM documents d
     LEFT JOIN document_versions v ON v.document_id = d.id AND v.version = d.version LEFT JOIN files f ON f.id = v.file_id
     WHERE d.status NOT IN ('archived', 'draft') AND d.id IN (${ids.map(() => '?').join(',')}) ORDER BY d.name`, ...ids);
   return sections ? rows.map(d => ({ ...d, section: String(sections[d.id] || '') })) : rows;
@@ -1910,7 +2029,8 @@ route('GET', '/api/documents', async (c) => {
   const rows = await all(c.db, `SELECT d.*, p.name AS owner, f.id AS file_id, f.name AS file_name, f.size, f.mime, (SELECT COUNT(*) FROM document_versions v2 WHERE v2.document_id = d.id AND v2.stage != 'published') AS pending FROM documents d LEFT JOIN persons p ON p.id = d.owner_id
     LEFT JOIN document_versions v ON v.document_id = d.id AND v.version = d.version LEFT JOIN files f ON f.id = v.file_id
     WHERE (d.status != 'archived' AND (d.status != 'draft' OR d.owner_id = ?2)) OR ?1 = 1 ORDER BY d.name`, c.user.is_admin ? 1 : 0, c.user.id);
-  return rows.map(d => docRow(d, today));
+  const paths = folderPaths(await loadFolders(c, 'file'));
+  return rows.map(d => docRow({ ...d, folder: d.folder_id ? paths.get(d.folder_id) || null : null }, today));
 });
 route('GET', '/api/documents/:id', async (c, { id }) => {
   const d = await first(c.db, 'SELECT d.*, p.name AS owner, a.name AS area FROM documents d LEFT JOIN persons p ON p.id = d.owner_id LEFT JOIN areas a ON a.id = d.area_id WHERE d.id = ?', Number(id));
@@ -1920,7 +2040,7 @@ route('GET', '/api/documents/:id', async (c, { id }) => {
     LEFT JOIN persons ap ON ap.id = v.approved_by LEFT JOIN files f ON f.id = v.file_id WHERE v.document_id = ? AND (v.stage = 'published' OR ?) ORDER BY v.version DESC`, d.id, canManage ? 1 : 0);
   const usedIn = [];
   for (const fl of await all(c.db, "SELECT id, name, graph FROM flows WHERE status = 'active'")) for (const n of parse(fl.graph, { nodes: [] }).nodes) if ((n.docIds || []).map(Number).includes(d.id)) usedIn.push({ id: fl.id, flow: fl.name, step: n.name, section: String((n.docSections || {})[d.id] || '') });
-  return { ...docRow(d, now().slice(0, 10)), versions, usedIn, canManage, canApprove: !!c.user.is_admin, approval: (await c.settings()).doc_approval === '1' };
+  return { ...docRow({ ...d, folder: d.folder_id ? folderPaths(await loadFolders(c, 'file')).get(d.folder_id) || null : null }, now().slice(0, 10)), versions, usedIn, canManage, canApprove: !!c.user.is_admin, approval: (await c.settings()).doc_approval === '1' };
 });
 async function saveDocument(c, id, b) {
   const old = id ? await first(c.db, 'SELECT * FROM documents WHERE id = ?', id) : null;
@@ -1934,10 +2054,13 @@ async function saveDocument(c, id, b) {
   if (!(b.area_id === undefined ? (old && old.area_id) : b.area_id)) throw new HttpError(400, 'Choose an area first: every document belongs to a department.');
   const approval = (await c.settings()).doc_approval === '1';
   const status = !old && approval ? 'draft' : cleanStatus(b.status, old ? old.status : 'active'), desc = String(b.description === undefined ? (old ? old.description : '') : b.description || '').slice(0, 1000);
-  const folder = b.folder === undefined ? (old ? old.folder : null) : cleanFolder(b.folder);
-  if (old) { await run(c.db, 'UPDATE documents SET name = ?, kind = ?, description = ?, area_id = ?, folder = ?, owner_id = ?, status = ?, review_months = ?, updated_at = ? WHERE id = ?', name, kind, desc, area, folder, owner, status, months, now(), old.id); return { id: old.id }; }
+  let folderId = old ? old.folder_id : null;
+  if (b.folder_id !== undefined) folderId = await checkFolder(c, 'file', b.folder_id);
+  else if (b.folder !== undefined) folderId = cleanFolder(b.folder) ? await folderForPath(c, 'file', cleanFolder(b.folder)) : null;   // (a path such as “Quality / ISO 9001”)
+  const folder = folderId ? folderPaths(await loadFolders(c, 'file')).get(folderId) || null : null;
+  if (old) { await run(c.db, 'UPDATE documents SET folder_id = ?, name = ?, kind = ?, description = ?, area_id = ?, folder = ?, owner_id = ?, status = ?, review_months = ?, updated_at = ? WHERE id = ?', folderId, name, kind, desc, area, folder, owner, status, months, now(), old.id); return { id: old.id }; }
   const f = await takeFile(c, b.fileId);
-  const did = await run(c.db, 'INSERT INTO documents(name, kind, description, area_id, folder, owner_id, status, version, review_months, reviewed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,1,?,?,?,?)', name, kind, desc, area, folder, owner, status, months, now(), now(), now());
+  const did = await run(c.db, 'INSERT INTO documents(folder_id, name, kind, description, area_id, folder, owner_id, status, version, review_months, reviewed_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)', folderId, name, kind, desc, area, folder, owner, status, months, now(), now(), now());
   await c.db.batch([c.db.prepare('INSERT INTO document_versions(document_id, version, file_id, note, uploaded_by, uploaded_at, stage) VALUES (?,?,?,?,?,?,?)').bind(did, 1, f.id, String(b.note || '').slice(0, 300), c.user.id, now(), approval ? 'draft' : 'published'),
     c.db.prepare('UPDATE files SET attached_at = ? WHERE id = ?').bind(now(), f.id)]);
   return { id: did, needsApproval: approval };
@@ -2208,7 +2331,7 @@ route('GET', '/api/link-search', async (c) => {
   const type = c.url.searchParams.get('type') || '', qq = (c.url.searchParams.get('q') || '').trim(), pat = likePattern(qq), D = await c.dir(), results = [];
   if (!type || type === 'document') {
     const rows = await all(c.db, `SELECT d.id, d.name, d.kind, f.id AS file_id, f.mime FROM documents d LEFT JOIN document_versions v ON v.document_id = d.id AND v.version = d.version LEFT JOIN files f ON f.id = v.file_id
-      WHERE d.status = 'active' ${qq ? "AND (d.name LIKE ?1 ESCAPE '\\' OR d.description LIKE ?1 ESCAPE '\\' OR d.folder LIKE ?1 ESCAPE '\\')" : ''} ORDER BY d.name LIMIT 12`, ...(qq ? [pat] : []));
+      WHERE d.status = 'active' ${qq ? "AND (d.name LIKE ?1 ESCAPE '\\' OR d.description LIKE ?1 ESCAPE '\\' )" : ''} ORDER BY d.name LIMIT 12`, ...(qq ? [pat] : []));
     for (const d of rows) results.push({ type: 'document', id: d.id, label: d.name, kind: DOC_KIND_LABEL[d.kind] || 'Document', image: d.mime && /^image\//.test(d.mime) ? d.file_id : null });
   }
   if (!type || type === 'object') {

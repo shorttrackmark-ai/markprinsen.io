@@ -82,7 +82,7 @@
 
     main.innerHTML = `<div class="page page-full">
       <div class="page-head">
-        <div><a href="#/processes" class="crumb">← Processes · version <span id="flVer">${flow.version}</span> <span id="flStatus">${FB.org.status(flow.status)}</span></a><input class="title-input" id="flName" value="${esc(flow.name)}" aria-label="Flow name"></div>
+        <div><a href="#/processes" class="crumb">← Processes</a> ${FB.org.kind('process')} <span class="crumb">· version <span id="flVer">${flow.version}</span> <span id="flStatus">${FB.org.status(flow.status)}</span></span><input class="title-input" id="flName" value="${esc(flow.name)}" aria-label="Flow name"></div>
         <div class="actions">
           ${Object.entries(NODE_TYPES).filter(([k]) => k !== 'start').map(([k, t]) => `<button class="btn small node-btn nb-${k}" data-add="${k}">+ ${t.label.replace(' / update', '/upd.')}</button>`).join('')}
           <button class="btn small" id="flFit">Fit</button><button class="btn small" id="flTest">Test</button><button class="btn small" id="flHist">History</button><a class="btn small" href="#/handbook/${flow.id}">Handbook</a>
