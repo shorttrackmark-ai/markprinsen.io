@@ -282,7 +282,9 @@
     await FB.loadMeta();
     const forms = FB.state.meta.forms;
     const st = { q: '', area: '', status: 'live', kind: 'data' };
-    main.innerHTML = `<div class="page"><div class="page-head"><div><h1>Data</h1><p class="muted">Every filled-in form, in one place and ordered by department: open a form to browse, filter and export what was entered (like suppliers or orders), or the objects (like machines, each with its own page).</p></div></div><div id="dtFilters"></div><div id="dtList"></div></div>`;
+    main.innerHTML = `<div class="page"><div class="page-head"><div><h1>Data</h1><p class="muted">Every filled-in form, in one place and ordered by department: open a form to browse, filter and export what was entered (like suppliers or orders), or the objects (like machines, each with its own page).</p></div>${FB.isAdmin() ? '<div class="actions"><button class="btn" id="dtNewForm">+ New form</button><button class="btn primary" id="dtNewClass">+ New class</button></div>' : ''}</div><div id="dtFilters"></div><div id="dtList"></div></div>`;
+    const nc = $('#dtNewClass', main); if (nc) nc.onclick = () => FB.newClass();
+    const nf = $('#dtNewForm', main); if (nf) nf.onclick = () => FB.org.newItem('New form', { placeholder: 'e.g. Expense details' }, async ({ name, area_id }) => { const r = await api.post('/admin/forms', { name, area_id }); await FB.loadMeta(); FB.go('#/admin/forms/' + r.id); });
     const draw = () => {
       const shown = forms.filter(f => FB.org.match(f, st, f.name + ' ' + (f.description || '')) && (st.kind === 'all' || (st.kind === 'step' ? f.kind === 'step' : f.kind !== 'step')));
       const link = (f) => '#/' + (f.is_class ? 'objects' : 'data') + '/' + f.id;
