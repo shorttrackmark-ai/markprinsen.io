@@ -32,6 +32,11 @@ r = await H.put('/api/admin/forms/' + foid, { name: 'Order form 2', fields: [{ k
 r = await O.get('/api/admin/forms/' + foid); ok(r.status === 403, 'owning a process does not give rights over the forms next to it (that is the department owner)');
 r = await X.get('/api/admin/flows/' + fid); ok(r.status === 403, 'someone else cannot');
 r = await X.put('/api/admin/forms/' + foid, { name: 'Hacked', fields: [] }); ok(r.status === 403, 'nor change a form');
+r = await H.post('/api/admin/flows', { name: 'Own new procedure', area_id: area }); ok(r.status === 200, 'a department owner makes a procedure in their department'); const nid = r.data.id;
+r = await H.get('/api/admin/flows/' + nid); ok(r.status === 200 && r.data.owner_id, 'and it is theirs to edit');
+r = await H.post('/api/admin/flows', { name: 'Elsewhere', area_id: null }); ok(r.status === 403, 'but not outside their departments');
+r = await H.post('/api/admin/forms', { name: 'Own new form', area_id: area }); ok(r.status === 200, 'and a form too');
+r = await O.post('/api/admin/forms', { name: 'Not mine', area_id: area }); ok(r.status === 403, 'someone who owns no department cannot create');
 r = await O.get('/api/handbook'); ok(r.data.find(f => f.id === fid) && r.data.find(f => f.id === fid).canEdit === true, 'the list says which ones you may edit');
 r = await X.get('/api/handbook'); ok(!r.data.find(f => f.id === fid), 'a draft is not shown to people who may not edit it');
 r = await O.get('/api/admin/people'); ok(r.status === 403, 'owners get no administrator rights');

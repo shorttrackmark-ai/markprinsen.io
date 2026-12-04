@@ -282,7 +282,7 @@
     await FB.loadMeta();
     const forms = FB.state.meta.forms, admin = FB.isAdmin();
     const st = { q: '', area: '', status: 'live', kind: 'data' };
-    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>Data</h1><p class="muted">Everything people entered, in folders. A <b>class</b> or <b>form</b> is the design; the <b>objects</b> and <b>filled-in forms</b> are what really exists.</p></div>${admin ? '<div class="actions"><button class="btn" id="dtNewForm">+ New form</button><button class="btn primary" id="dtNewClass">+ New class</button></div>' : ''}</div>
+    main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>Data</h1><p class="muted">Everything people entered, in folders. A <b>class</b> or <b>form</b> is the design; the <b>objects</b> and <b>filled-in forms</b> are what really exists.</p></div>${admin ? '<div class="actions"><button class="btn" id="dtNewForm">+ New form</button><button class="btn primary" id="dtNewClass">+ New class</button></div>' : FB.org.canCreate() ? '<div class="actions"><button class="btn primary" id="dtNewForm">+ New form</button></div>' : ''}</div>
       <details class="legend"><summary>What is the difference between a class, an object and a filled-in form?</summary>
         <div class="legend-grid"><div><span class="kind kind-design">Class</span> a kind of thing you keep track of, like <b>Machine</b>. It says which fields every machine has.</div>
         <div><span class="kind kind-instance">Object</span> one actual thing of that class, like <b>Forklift 3</b>. It has its own page, with its history.</div>

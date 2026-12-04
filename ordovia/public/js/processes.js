@@ -27,7 +27,7 @@
 
     main.innerHTML = `<div class="page page-wide"><div class="page-head"><div><h1>Processes</h1>
       <p class="muted">How the company works, in folders. Open a process to see how it runs, or start it.</p></div>
-      ${admin ? '<div class="actions"><a class="btn" href="#/admin/templates">From a template</a><a class="btn" href="#/admin/ai">Describe with AI</a><button class="btn primary" id="npProc">+ New process</button></div>' : ''}</div>
+      ${admin ? '<div class="actions"><a class="btn" href="#/admin/templates">From a template</a><a class="btn" href="#/admin/ai">Describe with AI</a><button class="btn primary" id="npProc">+ New process</button></div>' : Org.canCreate() ? '<div class="actions"><button class="btn primary" id="npProc">+ New process</button></div>' : ''}</div>
       ${tabs('processes')}<div id="prFilters"></div><div id="prExplorer"></div>
       ${admin ? '<p class="small muted">Folders are for finding things; departments say who a process belongs to. <a href="#/admin/areas">Manage departments</a></p>' : ''}</div>`;
 

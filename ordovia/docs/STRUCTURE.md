@@ -180,3 +180,6 @@ Process and Person are the built-in classes. Anything else the company keeps tra
 
 ## Local editing (who may change what)
 Administrators change everything. Besides them, **the owner of a process or a form** and **the owner of its department** (`areas.owner_id`) may open and change it: designer / form builder, history, restore and test (`opts.edits: 'flow' | 'form'` on the `/api/admin/flows/:id…` and `/api/admin/forms/:id…` routes, `Context.canEditItem`). They cannot create, delete, hand over (owner), move to another department or turn a form into a class; those stay with administrators. Lists tell which items one may edit (`canEdit` in `/api/handbook` and `/api/meta`); drafts are visible to those who may edit them. Test: `scripts/smoke-editors.mjs`. Not yet: creating new items as a local editor, per-person editing of single steps.
+- **Local creating**: a department owner may create processes and forms, only in a department they own (`opts.edits: 'create'`, `ownsAreaOrAdmin`); the creator becomes the owner. Buttons show for them (`Org.canCreate`).
+- **Filter above every column**: `public/js/org.js` (end of file) watches `#main` and adds a filter row to every `table.grid` with 3 or more rows, whoever drew it; the texts survive redraws.
+- **Dutch term**: the Dutch UI says *Procedure* (the English source text stays "Process"); *Zaak* stays for one run.

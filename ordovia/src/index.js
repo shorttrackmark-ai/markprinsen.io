@@ -116,7 +116,7 @@ export default {
         if (c.user && c.tenantId && req.method !== 'GET' && !r.opts.allowReadOnly) await assertWritable(c);
         if (!c.db && !r.opts.noCompany) throw new HttpError(r.opts.public ? 404 : 401, r.opts.public ? 'This form does not exist' : 'Please sign in');
         const params = {}; r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
-        if (r.opts.admin) { if (r.opts.edits) await c.requireEditor(r.opts.edits, params.id); else c.requireAdmin(); }
+        if (r.opts.admin) { if (r.opts.edits === 'create') { if (!c.user.is_admin && !(await first(c.db, 'SELECT 1 FROM areas WHERE owner_id = ?', c.user.id))) throw new HttpError(403, 'Administrators and department owners only'); } else if (r.opts.edits) await c.requireEditor(r.opts.edits, params.id); else c.requireAdmin(); }
         const out = await r.handler(c, params);
         if (r.opts.admin && req.method !== 'GET') await writeAudit(c, r, params, out);
         const res = out instanceof Response ? out : reply(out ?? { ok: true });
@@ -934,6 +934,11 @@ route('PUT', '/api/records/:id', async (c, { id }) => {
 
 route('DELETE', '/api/records/:id', async (c, { id }) => { await c.db.batch([c.db.prepare('DELETE FROM submissions WHERE id = ?').bind(Number(id)), c.db.prepare("DELETE FROM links WHERE (a_type = 'object' AND a_id = ?1) OR (b_type = 'object' AND b_id = ?1)").bind(Number(id))]); }, { admin: true });
 
+/** Local editors may create things, but only in a department they own. */
+async function ownsAreaOrAdmin(c, areaId) {
+  if (c.user.is_admin) return;
+  if (!areaId || !(await first(c.db, 'SELECT 1 FROM areas WHERE id = ? AND owner_id = ?', Number(areaId), c.user.id))) throw new HttpError(403, 'Choose one of the departments you own');
+}
 /** Which items (processes / forms) this person may change: their own and those of the departments they own. Administrators: all. */
 async function editRights(c) {
   if (c.user.is_admin) return () => true;
@@ -1038,6 +1043,7 @@ route('GET', '/api/admin/forms/:id', async (c, { id }) => {
 }, { admin: true, edits: 'form' });
 route('POST', '/api/admin/forms', async (c) => {
   const b = await c.body();
+  await ownsAreaOrAdmin(c, b.area_id);
   const name = String(b.name || '').trim().slice(0, 120);
   if (!name) throw new HttpError(400, 'Name required');
   let slug = slugify(name), n = 2;
@@ -1045,7 +1051,7 @@ route('POST', '/api/admin/forms', async (c) => {
   const id = await run(c.db, 'INSERT INTO forms(name, slug, description, fields, access, area_id, status, owner_id, updated_at) VALUES (?,?,?,?,?,?,?,?,?)', name, slug, '', '[]', '{}', await areaOf(c, b.area_id), 'draft', c.user.id, now());
   await c.db.batch(formViewSQL({ id, slug, fields: [] }).map(s => c.db.prepare(s)));
   return { id };
-}, { admin: true });
+}, { admin: true, edits: 'create' });
 // ---- revisions of forms: every change that matters is a new version, and a change may not break a process
 async function ensureFormVersion(c, f) {
   await c.db.prepare("INSERT INTO form_versions(form_id, version, name, fields, checks, saved_at, note, changes) SELECT ?1, ?2, ?3, ?4, ?5, ?6, '', '[]' WHERE NOT EXISTS (SELECT 1 FROM form_versions WHERE form_id = ?1 AND version = ?2)")
@@ -1164,12 +1170,13 @@ route('GET', '/api/admin/flows/:id', async (c, { id }) => {
 }, { admin: true, edits: 'flow' });
 route('POST', '/api/admin/flows', async (c) => {
   const b = await c.body();
+  await ownsAreaOrAdmin(c, b.area_id);
   const graph = { nodes: [{ id: 'n1', type: 'start', name: 'Start', x: 80, y: 160 }, { id: 'n2', type: 'end', name: 'Done', x: 460, y: 160 }], edges: [{ id: 'e1', from: 'n1', to: 'n2' }] };
   const fid = await run(c.db, 'INSERT INTO flows(name, description, graph, doc, version, area_id, status, owner_id, review_months, updated_at) VALUES (?,?,?,?,1,?,?,?,12,?)',
     String(b.name || 'New process').slice(0, 120), '', JSON.stringify(graph), '{}', await areaOf(c, b.area_id), 'draft', c.user.id, now());
   await snapshotFlow(c, { id: fid, name: String(b.name || 'New process'), graph: JSON.stringify(graph), doc: '{}', version: 1, note: '', changes: [] });
   return { id: fid };
-}, { admin: true });
+}, { admin: true, edits: 'create' });
 route('PUT', '/api/admin/flows/:id', async (c, { id }) => {
   const f = await first(c.db, 'SELECT * FROM flows WHERE id = ?', Number(id));
   if (!f) throw new HttpError(404, 'Flow not found');

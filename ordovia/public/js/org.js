@@ -8,6 +8,9 @@
   const Org = FB.org = {};
 
   const areas = () => (FB.state.meta && FB.state.meta.areas) || [];
+  /** Administrators choose any department; a department owner only the ones they own (and must choose one). */
+  Org.ownedAreas = () => areas().filter(a => FB.state.user && a.owner_id === FB.state.user.id);
+  Org.canCreate = () => FB.isAdmin() || Org.ownedAreas().length > 0;
   const people = () => (FB.state.meta && FB.state.meta.people) || [];
   const areaOf = (id) => areas().find(a => a.id === Number(id));
   Org.areaName = (id) => (areaOf(id) || {}).name || '';
@@ -70,7 +73,7 @@
   /** The dialog for making something new: a name (and the area it belongs to), instead of a browser prompt. create({ name, area_id }) does the work. */
   Org.newItem = (title, o, create) => {
     const m = modal(title, `<form id="niForm"><label>Name<input name="name" required maxlength="120" value="${esc(o.name || '')}" placeholder="${esc(o.placeholder || '')}" autocomplete="off"></label>
-      ${o.noArea ? '' : `<label>Area <small class="muted">(who it belongs to; needed before it can go live)</small><select name="area_id"><option value="">– choose later –</option>${areas().map(a => `<option value="${a.id}" ${a.id === o.area_id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`}
+      ${o.noArea ? '' : `<label>Area <small class="muted">(who it belongs to; needed before it can go live)</small><select name="area_id" ${FB.isAdmin() ? '' : 'required'}><option value="">${FB.isAdmin() ? '– choose later –' : '– choose –'}</option>${(FB.isAdmin() ? areas() : Org.ownedAreas()).map(a => `<option value="${a.id}" ${a.id === o.area_id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`}
       <div class="form-actions"><button class="btn primary">Create</button></div></form>`);
     const f = $('#niForm', m.root); f.name.focus(); f.name.select();
     f.onsubmit = async (e) => { e.preventDefault(); const b = $('button', f); b.disabled = true; try { await create({ name: f.name.value.trim(), area_id: f.area_id && f.area_id.value ? Number(f.area_id.value) : null }); m.close(); } catch (err) { toast(err.message, 'error'); b.disabled = false; } };
@@ -320,4 +323,47 @@ curl ${origin}/api/v1/forms/supplier/records -H "Authorization: Bearer ord_…"`
       };
     };
   }, { admin: true });
+})();
+
+/* A filter field above every column of every overview (any table.grid in the page), whatever drew it. Typing narrows the rows; the texts are kept while the
+ * table is drawn again (sorting, searching). Tables with fewer than 3 rows get none: nothing to filter. */
+(function () {
+  'use strict';
+  const FB = window.FB, { $$ } = FB.ui;
+  const MIN_ROWS = 3;
+  function apply(table, values) {
+    const rows = [...table.tBodies[0].rows].filter(r => !r.classList.contains('cf-none')), want = values.map(v => v.trim().toLowerCase());
+    let shown = 0;
+    for (const tr of rows) {
+      const ok = want.every((w, i) => !w || (tr.cells[i] && tr.cells[i].textContent.toLowerCase().includes(w)));
+      tr.hidden = !ok; if (ok) shown++;
+    }
+    const empty = table.querySelector('.cf-none'); if (empty) empty.hidden = shown > 0 || !want.some(Boolean);
+  }
+  function enhance(table) {
+    if (table.dataset.cf || !table.tHead || !table.tBodies[0] || table.tBodies[0].rows.length < MIN_ROWS) return;
+    const heads = [...table.tHead.rows[0].cells]; if (!heads.length) return;
+    table.dataset.cf = '1';
+    const wrap = table.closest('.table-wrap'), host = wrap ? wrap.parentElement : table.parentElement;
+    const kept = host._cf || (host._cf = []);
+    const tr = document.createElement('tr'); tr.className = 'cf-row';
+    heads.forEach((th, i) => {
+      const td = document.createElement('th'); td.className = 'cf-cell';
+      if (th.textContent.trim()) {
+        const inp = document.createElement('input'); inp.type = 'search'; inp.className = 'cf-input'; inp.value = kept[i] || '';
+        inp.placeholder = FB.t('Filter'); inp.setAttribute('aria-label', FB.t('Filter') + ': ' + th.textContent.trim());
+        inp.addEventListener('input', () => { kept[i] = inp.value; apply(table, heads.map((_, j) => kept[j] || '')); });
+        inp.addEventListener('click', (e) => e.stopPropagation());
+        td.appendChild(inp);
+      }
+      tr.appendChild(td);
+    });
+    table.tHead.appendChild(tr);
+    const none = document.createElement('tr'); none.className = 'cf-none'; none.hidden = true;
+    none.innerHTML = `<td colspan="${heads.length}" class="muted">${FB.t('No rows match the filters.')}</td>`; table.tBodies[0].appendChild(none);
+    if (kept.some(Boolean)) apply(table, heads.map((_, j) => kept[j] || ''));
+  }
+  let queued = false;
+  const scan = () => { queued = false; const main = document.getElementById('main'); if (main) $$('table.grid', main).forEach(enhance); };
+  new MutationObserver(() => { if (!queued) { queued = true; setTimeout(scan, 0); } }).observe(document.getElementById('main') || document.body, { childList: true, subtree: true });
 })();

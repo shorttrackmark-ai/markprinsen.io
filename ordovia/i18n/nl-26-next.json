@@ -1,8 +1,8 @@
 {
- "After this the process is finished: {}.": "Hierna is het proces klaar: {}.",
+ "After this the process is finished: {}.": "Hierna is de procedure klaar: {}.",
  "Next: “{}” – {}.": "Hierna: “{}” – {}.",
- "The process continues depending on what you fill in.": "Het proces gaat verder afhankelijk van wat je invult.",
- "The process continues depending on the outcome.": "Het proces gaat verder afhankelijk van de uitkomst.",
+ "The process continues depending on what you fill in.": "De procedure gaat verder afhankelijk van wat je invult.",
+ "The process continues depending on the outcome.": "De procedure gaat verder afhankelijk van de uitkomst.",
  "version": "versie",
  "The owner, and the owner of the department, may change this too": "De eigenaar en de eigenaar van de afdeling mogen dit ook wijzigen",
  "Any step can branch": "Elke stap kan vertakken",
@@ -10,6 +10,8 @@
  "· Version {} · last changed {}": "· Versie {} · laatst gewijzigd {}",
  "Next review {}": "Volgende beoordeling {}",
  "{} → {} · otherwise → {}": "{} → {} · anders → {}",
- "A process is the design; every time someone starts it, a case is created. Here you can follow each one.": "Een proces is het ontwerp; elke keer dat iemand het start, ontstaat een zaak. Hier kun je ze allemaal volgen.",
- "The owner of a department may change all its processes and forms, without being an administrator.": "De eigenaar van een afdeling mag alle processen en formulieren ervan wijzigen, zonder beheerder te zijn."
+ "A process is the design; every time someone starts it, a case is created. Here you can follow each one.": "Een procedure is het ontwerp; elke keer dat iemand het start, ontstaat een zaak. Hier kun je ze allemaal volgen.",
+ "The owner of a department may change all its processes and forms, without being an administrator.": "De eigenaar van een afdeling mag alle procedures en formulieren ervan wijzigen, zonder beheerder te zijn.",
+ "Filter": "Filter",
+ "No rows match the filters.": "Geen rijen voldoen aan de filters."
 }

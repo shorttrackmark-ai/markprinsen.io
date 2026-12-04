@@ -852,3 +852,9 @@ p.kind-strip { display: block; }
 .node-route { font-size: 11px; fill: var(--muted); cursor: pointer; } .node-route[data-edge]:hover { fill: var(--primary); text-decoration: underline; }
 .crumb-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 2px; } .crumb-row .kind { margin: 0; }
 .explorer.plain { display: block; }
+
+/* a filter above each column */
+tr.cf-row th { padding: 3px 6px; background: var(--surface-2); border-bottom: 1px solid var(--border-strong); font-weight: 400; }
+.cf-input { width: 100%; min-width: 60px; margin: 0; padding: 3px 6px; font-size: 12px; min-height: 28px; }
+@media (pointer: coarse), (max-width: 800px) { .cf-input { min-height: 36px; font-size: 14px; } }
+tr[hidden] { display: none; }

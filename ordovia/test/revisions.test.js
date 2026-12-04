@@ -58,5 +58,5 @@ test('every sentence the revision rules can produce has a Dutch version', async 
   assert.deepEqual(missing, [], 'translate these');
   assert.equal(trText('Field “Days” added'), 'Veld “Days” toegevoegd');
   assert.equal(trText('This change would stop the process “Zzz” from working: The rule on the arrow “A → B” uses “qqq”, a field that no form of this process has.'),
-    'Met deze wijziging zou het proces “Zzz” niet meer werken: De regel op de pijl “A → B” gebruikt “qqq”, een veld dat geen enkel formulier van dit proces heeft.', 'a sentence inside a sentence');
+    'Met deze wijziging zou de procedure “Zzz” niet meer werken: De regel op de pijl “A → B” gebruikt “qqq”, een veld dat geen enkel formulier van deze procedure heeft.', 'a sentence inside a sentence');
 });
