@@ -63,7 +63,7 @@ class Ctx {
   useTenant(id) { this.tenantId = id; this.db = tenantDB(this.env, id); this.files = tenantFiles(this.env, id); this._dir = this._forms = this._settings = null; }
   tenantCookie() { return sessionCookie(this.tenantId, 365 * 86400, TENANT_COOKIE); }
   async dir() { return this._dir || (this._dir = await loadDirectory(this.db)); }
-  async forms() { return this._forms || (this._forms = await loadForms(this.db)); }
+  async forms() { if (!this._forms) { const list = await loadForms(this.db); await linkOptions(this.db, list); this._forms = list; } return this._forms; }
   async formsMap() { return new Map((await this.forms()).map(f => [f.id, f])); }
   async form(id) { const f = (await this.forms()).find(x => x.id === Number(id)); if (!f) throw new HttpError(404, 'Form not found'); return f; }
   async settings() {
@@ -1789,6 +1789,23 @@ route('GET', '/api/browse', async (c) => {
   const children = text ? [] : rows.filter(r => (r.parent_id || null) === (folder || null)).map(r => ({ id: r.id, name: r.name }));
   return { section, folder, path: crumbs, folders: children, items, total, offset, limit };
 });
+
+/** Choice fields can take their options from the company's own lists: departments, the values of a tag category, or the objects of a class. Resolved when a form is read, so the list is always current. */
+async function linkOptions(db, forms) {
+  const byId = new Map(forms.map(f => [f.id, f]));
+  for (const form of forms) for (const fd of form.fields) {
+    const src = fd.optionsFrom;
+    if (!src || !['select', 'radio'].includes(fd.type)) continue;
+    let list = [];
+    if (src.type === 'areas') list = (await all(db, 'SELECT name FROM areas ORDER BY name')).map(r => r.name);
+    else if (src.type === 'tags' && src.category) list = (await all(db, 'SELECT value FROM tags WHERE category = ? ORDER BY value', String(src.category))).map(r => r.value);
+    else if (src.type === 'class' && byId.has(Number(src.formId))) {
+      const target = byId.get(Number(src.formId));
+      list = (await all(db, 'SELECT id, data FROM submissions WHERE form_id = ? ORDER BY id DESC LIMIT 500', target.id)).map(r => recordLabel(target, r.id, parse(r.data, {}), src.labelKey || undefined));
+    }
+    fd.options = [...new Set(list.filter(x => x != null && x !== ''))].sort((a, b) => String(a).localeCompare(String(b)));
+  }
+}
 
 // ---------------------------------------------------------------- the public example (its own database, DB_DEMO)
 const PERSONAS = { admin: DEMO_ADMIN.email, anna: 'anna@example.com', bram: 'bram@example.com', sanne: 'sanne@example.com', carla: 'carla@example.com', daan: 'daan@example.com', eva: 'eva@example.com' };

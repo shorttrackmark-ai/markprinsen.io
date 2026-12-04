@@ -10,7 +10,8 @@
   --sans: "Segoe UI", Tahoma, Verdana, system-ui, -apple-system, Roboto, sans-serif;
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
+/* the look is the light business one on every device; dark only when a theme is chosen on purpose (data-theme=dark) */
+@media not all {
   :root:not([data-theme="light"]) {
     --bg: #141a23; --surface: #1b232f; --surface-2: #222c3a; --border: #313d4f; --border-strong: #4b5a70; --text: #e3e8f0; --muted: #93a0b3;
     --primary: #8fb4ea; --primary-ink: #0e1829; --primary-soft: #23324a; --danger: #f0847b; --ok: #7cc58b; --warn: #e0ae52;
@@ -665,7 +666,8 @@ table.register td a:hover { text-decoration: underline; }
 .register-empty { padding: 18px; background: var(--surface); border: 1px dashed var(--border-strong); text-align: center; }
 
 /* dark mode: the main button stays visible against the dark pane */
-@media (prefers-color-scheme: dark) {
+/* the look is the light business one on every device; dark only when a theme is chosen on purpose (data-theme=dark) */
+@media not all {
   :root:not([data-theme="light"]) .btn.primary, :root:not([data-theme="light"]) .btn.primary:hover { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
   :root:not([data-theme="light"]) .btn.primary:hover { filter: brightness(1.1); }
 }
@@ -798,13 +800,13 @@ tr[draggable="true"] { cursor: grab; }
 @media (max-width: 900px) { .explorer { grid-template-columns: minmax(0, 1fr); } .tree { position: static; max-height: 240px; } }
 
 /* design (class, form, process) versus the real thing made from it (object, filled-in form, case) */
-.kind { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 1px 7px; border: 1px solid; margin-right: 4px; vertical-align: 1px; white-space: nowrap; }
+.kind { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border: 1px solid; margin-right: 4px; vertical-align: 1px; white-space: nowrap; }
 .kind-design { color: var(--primary); border-color: var(--primary); background: transparent; }
 .kind-instance { color: #fff; border-color: #1f6f5c; background: #1f6f5c; }
 .legend { margin: 0 0 12px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border-strong); } .legend summary { cursor: pointer; font-weight: 600; }
 .legend-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 22px; margin: 10px 0; } @media (max-width: 800px) { .legend-grid { grid-template-columns: 1fr; } }
-.kind-strip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin: 0 0 12px; background: var(--surface); border: 1px solid var(--border-strong); border-left: 4px solid var(--primary); }
-.kind-strip.instance { border-left-color: #1f6f5c; }
+.kind-strip { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 10px; margin: 0 0 12px; background: var(--surface-2); border: 1px solid var(--border); }
+
 
 /* touch: tablets and phones. Big enough to hit with a finger; 16px text in fields so a phone does not zoom in on focus. */
 @media (pointer: coarse), (max-width: 800px) {
@@ -828,22 +830,24 @@ tr[draggable="true"] { cursor: grab; }
 
 /* decision routes: "If … then go to …", top to bottom, then "Otherwise" */
 .routes { list-style: none; margin: 0 0 8px; padding: 0; counter-reset: route; }
-.route { border: 1px solid var(--border-strong); background: var(--surface); padding: 8px 10px; margin-bottom: 8px; border-left: 4px solid var(--primary); }
-.route.otherwise { border-left-color: var(--muted); background: var(--surface-2); }
+.route { border: 1px solid var(--border-strong); background: var(--surface); padding: 8px 10px; margin-bottom: 8px; }
+.route.otherwise { background: var(--surface-2); }
 .route-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
 .route-move { display: flex; gap: 2px; } .route-to { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; } .route-to select { flex: 1 1 140px; min-width: 0; }
 
 /* things a form shows without asking anything: a text block and a file or image */
-.ff-info, .ff-media { grid-column: 1 / -1; padding: 10px 14px; background: var(--surface-2); border-left: 4px solid var(--primary); margin: 4px 0; }
+.ff-info, .ff-media { grid-column: 1 / -1; padding: 10px 14px; background: var(--surface-2); border: 1px solid var(--border); margin: 4px 0; }
 .ff-info h4, .ff-media h4 { margin: 0 0 4px; } .ff-info p { margin: 0; line-height: 1.5; }
 .ff-media img { max-width: 100%; max-height: 420px; display: block; border: 1px solid var(--border); }
 p.kind-strip { display: block; }
 
 /* rule builder groups: all of / any of, nested */
-.cond-group { border: 1px solid var(--border-strong); border-left: 4px solid var(--primary); padding: 8px; margin: 6px 0; background: var(--surface); }
-.cond-group.top { border: 0; border-left: 0; padding: 0; margin: 0; background: none; }
-.cond-group.neg { border-left-color: #c0392b; }
+.cond-group { border: 1px solid var(--border-strong); padding: 8px; margin: 6px 0; background: var(--surface); }
+.cond-group.top { border: 0; padding: 0; margin: 0; background: none; }
+.cond-group.neg { border-color: var(--danger); }
 .cond-ghead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-weight: 600; }
 .cond-ghead select { width: auto; margin: 0; } .cond-ghead .check { font-weight: 400; margin-left: auto; } .cond-ghead .icon-btn { margin-left: 4px; }
 .cond-group .cond-group { margin-left: 10px; }
 .cond-formula code { word-break: break-word; }
+.node-route { font-size: 11px; fill: var(--muted); cursor: pointer; } .node-route[data-edge]:hover { fill: var(--primary); text-decoration: underline; }
+.crumb-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 2px; } .crumb-row .kind { margin: 0; }

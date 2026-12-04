@@ -209,6 +209,14 @@
   };
 
   // ---------------------------------------------------------------- builder
+  /** Where a choice field gets its options: typed in, or one of the company's own lists (always current). */
+  const srcValue = (f) => { const o = f.optionsFrom; return !o ? '' : o.type === 'areas' ? 'areas' : o.type === 'tags' ? 'tags:' + o.category : o.type === 'class' ? 'class:' + o.formId : ''; };
+  const srcPicker = (f) => {
+    const m = FB.state.meta || {}, cur = srcValue(f);
+    const classes = (m.forms || []).filter(x => x.is_class && x.status !== 'archived');
+    const cats = [...new Set((m.categories || []).concat((m.tags || []).map(t => t.category)))].filter(Boolean).sort();
+    return `<label>Options come from<select data-p="optionsFrom"><option value="">typed in below</option><option value="areas" ${cur === 'areas' ? 'selected' : ''}>the departments</option>${cats.map(c => `<option value="tags:${esc(c)}" ${cur === 'tags:' + c ? 'selected' : ''}>the people tags “${esc(c)}”</option>`).join('')}${classes.map(c => `<option value="class:${c.id}" ${cur === 'class:' + c.id ? 'selected' : ''}>the objects of “${esc(c.name)}”</option>`).join('')}</select></label>${f.optionsFrom ? '<p class="hint">The list is always the current one: a new department, tag value or object shows up here by itself.</p>' : ''}`;
+  };
   function newField(type, fields) {
     const base = type === 'heading' ? 'section' : type === 'info' ? 'text_block' : type === 'media' ? 'shown_file' : type;
     let key = base, n = 2;
@@ -361,7 +369,7 @@
         <label>Type<select data-p="type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${k === uiType(f) ? 'selected' : ''}>${t.label}</option>`).join('')}</select></label>
         ${f.type === 'heading' && f.show === 'text' ? `<label>Text <small class="muted">(**bold** works)</small><textarea data-p="text" rows="6">${esc(f.text || '')}</textarea></label>` : ''}${f.type === 'heading' && f.show === 'file' ? `<label>File from the Files library<select data-p="documentId"><option value="">– choose a file –</option>${(window.__docList || []).map(d => `<option value="${d.id}" ${String(f.documentId) === String(d.id) ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label><p class="hint">Images are shown in the form, other files as a button. The reader always gets the current published version. Upload files first under Files.</p>` : ''}${f.type === 'heading' ? '' : `<div class="row2"><label class="check"><input type="checkbox" data-p="required" ${f.required ? 'checked' : ''}><span>Required</span></label>
           <label class="check"><input type="checkbox" data-p="width" ${f.width === 'half' ? 'checked' : ''}><span>Half width</span></label></div>`}
-        ${f.type === 'select' || f.type === 'radio' ? `<label>Options <small class="muted">(one per line)</small><textarea data-p="options" rows="4">${esc((f.options || []).join('\n'))}</textarea></label>` : ''}
+        ${f.type === 'select' || f.type === 'radio' ? srcPicker(f) : ''}${(f.type === 'select' || f.type === 'radio') && !f.optionsFrom ? `<label>Options <small class="muted">(one per line)</small><textarea data-p="options" rows="4">${esc((f.options || []).join('\n'))}</textarea></label>` : ''}
         ${f.type === 'number' ? `<div class="row2"><label>Min<input type="number" data-p="min" value="${esc(f.min ?? '')}"></label><label>Max<input type="number" data-p="max" value="${esc(f.max ?? '')}"></label></div>
           <label class="check"><input type="checkbox" data-p="integer" ${f.integer ? 'checked' : ''}><span>Whole numbers only</span></label>` : ''}
         ${f.type === 'text' ? `<label>Format <small class="muted">(checked, and written in one standard way)</small><select data-p="format"><option value="">Free text</option>${Object.entries(FB.logic.FORMATS).map(([k, x]) => `<option value="${k}" ${f.format === k ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
@@ -404,9 +412,10 @@
           else if (p === 'prefill') v = inp.value === 'yes' ? true : inp.value === 'no' ? false : undefined;
           if (p === 'type') { f.type = v === 'info' || v === 'media' || v === 'heading' ? 'heading' : v; if (v === 'info') { f.show = 'text'; f.text = f.text || ''; } else if (v === 'media') { f.show = 'file'; } else delete f.show; }
           else if (p === 'documentId') f.documentId = v ? Number(v) : null;
+          else if (p === 'optionsFrom') { const [t, ...rest] = String(v).split(':'), arg = rest.join(':'); const m = FB.state.meta || {}; if (!v) delete f.optionsFrom; else if (t === 'areas') { f.optionsFrom = { type: 'areas' }; f.options = (m.areas || []).map(a => a.name); } else if (t === 'tags') { f.optionsFrom = { type: 'tags', category: arg }; f.options = (m.tags || []).filter(x => x.category === arg).map(x => x.value); } else if (t === 'class') f.optionsFrom = { type: 'class', formId: Number(arg) }; }
           else f[p] = v;
           if (p === 'type' && (v === 'select' || v === 'radio') && !f.options) f.options = ['Option A', 'Option B'];
-          if (p === 'type' || p === 'recordForm') drawProps();
+          if (p === 'type' || p === 'recordForm' || p === 'optionsFrom') drawProps();
           if (['formula', 'visibleIf', 'default', 'validate', 'minDate', 'maxDate'].includes(p)) $('#exprErr', box).textContent = v ? (FB.expr.check(v) || '') : '';
           if (p === 'key') inp.classList.toggle('bad', !FB.logic.KEY_RE.test(v));
           touch(); drawList(); drawPreview();

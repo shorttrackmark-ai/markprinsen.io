@@ -29,4 +29,10 @@ ok(f.fields[0].show === 'text' && f.fields[0].text.includes('gloves') && f.field
 r = await call('POST', `/api/forms/${fid}/records`, { data: { ok: true } }); ok(r.status === 200, 'filling the form needs nothing for them', r.data);
 r = await call('GET', `/api/forms/${fid}/records`); ok(!r.data.columns.includes('intro') && !r.data.columns.includes('plan'), 'they are not columns of the data', r.data.columns);
 r = await call('GET', '/api/documents'); const d = r.data.find(x => x.id === docId); ok(d && d.file_id === fileId && String(d.mime).startsWith('image/'), 'the form can find the file through the document (current version)', d);
+r = await call('POST', '/api/admin/forms', { name: 'Report', area_id: qa }); const rid = r.data.id;
+await call('PUT', '/api/admin/forms/' + rid, { fields: [{ key: 'dept', label: 'Department', type: 'select', optionsFrom: { type: 'areas' }, options: [] }] });
+r = await call('GET', '/api/forms/' + rid + '/records'); ok(r.data.form.fields[0].options.includes('Quality'), 'a choice field can take its options from the departments', r.data.form.fields[0].options);
+r = await call('POST', '/api/admin/areas', { name: 'Warehouse' }); r = await call('GET', '/api/forms/' + rid + '/records'); ok(r.data.form.fields[0].options.includes('Warehouse'), 'a new department shows up by itself');
+r = await call('POST', '/api/forms/' + rid + '/records', { data: { dept: 'Warehouse' } }); ok(r.status === 200, 'and can be chosen');
+r = await call('POST', '/api/forms/' + rid + '/records', { data: { dept: 'Nowhere' } }); ok(r.status === 422, 'something that is not on the list is refused', r.status);
 console.log(failed ? `\n${failed} of ${n} checks FAILED` : `\nall ${n} checks passed`); process.exit(failed ? 1 : 0);

@@ -36,3 +36,11 @@ test('format and pattern still apply; the builder check rejects broken date form
   assert.equal(check({ type: 'text', pattern: '^[A-Z]{3}-[0-9]{4}$' }, 'ABC-1234'), '');
   assert.ok(FB.logic.lint({ fields: [{ key: 'd', type: 'date', minDate: 'TODAY(' }], checks: [] }).some(p => /minDate/.test(p)));
 });
+
+test('any step can branch: routes are checked in order, then the one without a rule', async () => {
+  const { pickEdge } = await import('../src/engine.js');
+  const g = { nodes: [{ id: 't', type: 'task' }, { id: 'a' }, { id: 'b' }, { id: 'c' }], edges: [{ id: '1', from: 't', to: 'a', condition: 'x > 10' }, { id: '2', from: 't', to: 'b', condition: 'x > 5' }, { id: '3', from: 't', to: 'c' }] };
+  assert.equal(pickEdge(g, g.nodes[0], { x: 20 }).to, 'a');
+  assert.equal(pickEdge(g, g.nodes[0], { x: 7 }).to, 'b');
+  assert.equal(pickEdge(g, g.nodes[0], { x: 1 }).to, 'c');
+});

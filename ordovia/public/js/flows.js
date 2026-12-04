@@ -82,7 +82,7 @@
 
     main.innerHTML = `<div class="page page-full">
       <div class="page-head">
-        <div><a href="#/processes" class="crumb">← Processes</a> ${FB.org.kind('process')} <span class="crumb">· version <span id="flVer">${flow.version}</span> <span id="flStatus">${FB.org.status(flow.status)}</span></span><input class="title-input" id="flName" value="${esc(flow.name)}" aria-label="Flow name"></div>
+        <div><div class="crumb-row"><a href="#/processes" class="crumb">← Processes</a> ${FB.org.kind('process')} <span class="small muted">version <span id="flVer">${flow.version}</span> <span id="flStatus">${FB.org.status(flow.status)}</span></span></div><input class="title-input" id="flName" value="${esc(flow.name)}" aria-label="Flow name"></div>
         <div class="actions">
           ${Object.entries(NODE_TYPES).filter(([k]) => k !== 'start').map(([k, t]) => `<button class="btn small node-btn nb-${k}" data-add="${k}">+ ${t.label.replace(' / update', '/upd.')}</button>`).join('')}
           <button class="btn small" id="flFit">Fit</button><button class="btn small" id="flTest">Test</button><button class="btn small" id="flHist">History</button><a class="btn small" href="#/handbook/${flow.id}">Handbook</a>
@@ -148,6 +148,7 @@
         return `<g class="node node-${n.type} ${isSel ? 'sel' : ''}" data-node="${esc(n.id)}" transform="translate(${n.x},${n.y})">${shape(n)}
           ${lines.map((l, i) => `<text y="${y0 + i * 16}" text-anchor="middle" dominant-baseline="middle" class="node-text">${esc(l)}</text>`).join('')}
           ${sub ? `<text y="${y0 + lines.length * 16}" text-anchor="middle" dominant-baseline="middle" class="node-sub">${esc(sub)}</text>` : ''}
+          ${n.type === 'decision' ? routeLines(n).map((l, i) => `<text x="0" y="${t.h / 2 + 16 + i * 14}" text-anchor="middle" class="node-route" ${l.id ? `data-edge="${esc(l.id)}"` : ''}>${esc(l.text)}</text>`).join('') : ''}
           ${n.instructions ? `<text x="${-t.w / 2 + 8}" y="${-t.h / 2 + 12}" class="node-sub" title="Has instructions">✎</text>` : ''}
           ${n.type !== 'end' ? `<circle class="port" data-port="${esc(n.id)}" cx="${t.w / 2}" cy="0" r="7"/>` : ''}</g>`;
       }).join('');
@@ -239,6 +240,15 @@
 
     // ---- properties panel ----
     /** The fields a rule on an arrow can look at: everything the forms of this process collect, the object it works on, calculations, and who started it. */
+    /** The routes of a decision in a few short lines under it on the canvas: "bedrag > 500 → Ter goedkeuring". */
+    function routeLines(n) {
+      const cut = (x, m) => (x.length > m ? x.slice(0, m - 1) + '…' : x), name = (id) => (g.nodes.find(x => x.id === id) || { name: '?' }).name;
+      const out = g.edges.filter(e => e.from === n.id), rules = out.filter(e => e.condition), other = out.find(e => !e.condition);
+      const lines = rules.slice(0, 3).map(e => ({ id: e.id, text: cut(e.label ? e.label : e.condition, 22) + ' → ' + cut(name(e.to), 16) }));
+      if (rules.length > 3) lines.push({ text: '… +' + (rules.length - 3) });
+      if (other) lines.push({ id: other.id, text: (rules.length ? 'otherwise' : 'always') + ' → ' + cut(name(other.to), 16) });
+      return lines;
+    }
     /** The routes of a decision as a list: "If … go to …", in the order they are checked, then "Otherwise". No need to select arrows. */
     function mountRoutes(n, host) {
       const outs = () => g.edges.filter(e => e.from === n.id), mine = new Set(), isRule = (e) => e.condition || mine.has(e.id);
@@ -248,8 +258,8 @@
         const all = outs(), cond = all.filter(isRule), other = all.filter(e => !isRule(e));
         host.innerHTML = `<ol class="routes">${cond.map((e, i) => `<li class="route" data-r="${esc(e.id)}"><div class="route-head"><b>If</b><span class="route-move"><button type="button" class="icon-btn" data-up="${esc(e.id)}" ${i ? '' : 'disabled'} title="Check this one earlier" aria-label="Move up">↑</button><button type="button" class="icon-btn" data-down="${esc(e.id)}" ${i < cond.length - 1 ? '' : 'disabled'} title="Check this one later" aria-label="Move down">↓</button><button type="button" class="icon-btn danger" data-rm="${esc(e.id)}" title="Remove this route" aria-label="Remove route">×</button></span></div>
           <div data-cond="${esc(e.id)}"></div><div class="route-to"><b>then go to</b> ${pick(e)}</div></li>`).join('')}</ol>
-          <div class="route otherwise"><div class="route-head"><b>Otherwise</b> <span class="small muted">(when none of the above fits)</span></div>
-          ${other.map(e => `<div class="route-to"><b>go to</b> ${pick(e)} ${other.length > 1 ? `<button type="button" class="icon-btn danger" data-rm="${esc(e.id)}" aria-label="Remove route">×</button>` : ''}</div>`).join('') || '<div class="route-to"><button type="button" class="btn small" data-addother>+ Choose where it goes otherwise</button></div>'}
+          <div class="route otherwise"><div class="route-head"><b>${cond.length ? 'Otherwise' : 'Always'}</b> ${cond.length ? '<span class="small muted">(when none of the above fits)</span>' : ''}</div>
+          ${other.map(e => `<div class="route-to"><b>go to</b> ${pick(e)} ${other.length > 1 ? `<button type="button" class="icon-btn danger" data-rm="${esc(e.id)}" aria-label="Remove route">×</button>` : ''}</div>`).join('') || '<div class="route-to"><button type="button" class="btn small" data-addother>+ Choose where it goes next</button></div>'}
           ${other.length > 1 ? '<p class="err">Only one “Otherwise” is possible. Give the others a rule or remove them.</p>' : ''}</div>
           <button type="button" class="btn small" data-addroute>+ Add a route</button>${all.length ? '' : '<p class="small muted">No routes yet. You can also draw arrows from this step on the canvas.</p>'}`;
         cond.forEach(e => FB.cond.render($(`[data-cond="${e.id}"]`, host), { expr: e.condition || '', fields: ruleFields(), empty: 'Choose a rule: when should this route be taken?', onChange: (x) => { e.condition = x || ''; if (!x) delete e.condition; touch(); draw(); } }));
@@ -314,7 +324,7 @@
           ${(g.nodes.find(n => n.type === 'start') || {}).publicToken ? `<div class="link-row"><input readonly class="mono" id="stLink" value="${esc(location.origin + '/app/#/request/' + g.nodes.find(n => n.type === 'start').publicToken)}"><button type="button" class="btn small" id="stCopy">Copy</button></div><p class="hint">The link works once this process is <b>active</b>. Remove the tick to close the form.</p>` : ''}
           <label>Process title <small class="muted">(formula)</small><input id="stTitle" class="mono" value="${esc((g.nodes.find(n => n.type === 'start') || {}).title || '')}" placeholder='"Leave " & initiator.name'></label>
           <h4>Check</h4>${errs.length ? `<ul class="issues">${errs.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : '<p class="ok-text">✓ This flow is ready to run.</p>'}
-          <p class="hint"><b>Task</b>: a person fills a form. <b>Decision</b>: first arrow whose condition is true, otherwise the arrow without condition. <b>Calculate</b>: set variables. <b>Record</b>: create or update a record in any form. <b>Webhook</b>: send data to another system (Teams, Slack, ERP…).</p>`;
+          <p class="hint"><b>Task</b>: a person fills a form. <b>Any step can branch</b>: in its panel, add routes with a rule; the first rule that is true wins, otherwise the “Otherwise” route. <b>Calculate</b>: set variables. <b>Record</b>: create or update a record in any form. <b>Webhook</b>: send data to another system (Teams, Slack, ERP…).</p>`;
         FB.org.bar($('#flOrg', box), flow, { review: true }, touch);
         $$('[data-d]', box).forEach(i => i.oninput = () => { flow.description = i.value; touch(); });
         $$('[data-doc]', box).forEach(i => i.oninput = () => { flow.doc[i.dataset.doc] = i.value; touch(); });
@@ -394,7 +404,7 @@
         ${n.type === 'webhook' ? `<label>URL <small class="muted">(https://…)</small><input data-n="url" class="mono" value="${esc(n.url || '')}" placeholder="https://hooks.example.com/…"></label>
           <label>Data to send <small class="muted">(name = formula, empty = all variables)</small><textarea data-n="mapping" rows="4" class="mono" placeholder='text = "New order: " & item'>${esc(n.mapping || '')}</textarea></label>` : ''}
         ${n.type === 'wait' ? `<label>Wait for<span class="row2"><input type="number" min="1" data-n="waitAmount" value="${esc(n.waitAmount || 1)}"><select data-n="waitUnit"><option value="days" ${n.waitUnit !== 'hours' ? 'selected' : ''}>days</option><option value="hours" ${n.waitUnit === 'hours' ? 'selected' : ''}>hours</option></select></span></label><p class="hint">The case continues by itself when the time is over. Waiting times are checked every hour.</p>` : ''}
-        ${n.type === 'decision' ? '<h4>Where does it go next?</h4><p class="hint">Ordovia checks the routes from top to bottom. The first one that fits is taken; if none fits, the case takes “Otherwise”.</p><div id="routes"></div>' : ''}
+        ${n.type !== 'end' ? '<h4>Where does it go next?</h4><p class="hint">Any step can branch: add a route with a rule. Ordovia checks the routes from top to bottom; the first one that fits is taken, and if none fits the case takes “Otherwise”.</p><div id="routes"></div>' : ''}
         ${n.type === 'end' ? `<p class="hint">The name of this End becomes the <code>outcome</code> of the process.</p>
           <label class="check"><input type="checkbox" id="enNotify" ${n.notifyUrl !== undefined ? 'checked' : ''}><span>Send a notification when a case ends here</span></label>
           ${n.notifyUrl !== undefined ? `<label>Address <small class="muted">(https; a Teams workflow, Power Automate “When an HTTP request is received”, or any system)</small><input data-n="notifyUrl" class="mono" value="${esc(n.notifyUrl || '')}" placeholder="https://…"></label>
@@ -404,7 +414,7 @@
         ${['task', 'decision', 'action', 'record', 'webhook'].includes(n.type) ? '<h4>Links at this step</h4><p class="hint">Norms (with the chapter), documents, photos, objects or other processes this step needs. Save a new step before linking it.</p><div id="stepLinks"></div>' : ''}
         ${n.type !== 'start' ? '<button class="btn danger small" id="delSel">Delete step</button>' : '<p class="hint">Click the background to edit who can start this process and its title.</p>'}
         <div class="err" id="nErr"></div>${varsHint()}`;
-      if (n.type === 'decision') mountRoutes(n, $('#routes', box));
+      if (n.type !== 'end') mountRoutes(n, $('#routes', box));
       $$('[data-n]', box).forEach(inp => inp.addEventListener(inp.tagName === 'SELECT' ? 'change' : 'input', () => {
         const p = inp.dataset.n;
         if (p === 'formId') delete n.fields;
