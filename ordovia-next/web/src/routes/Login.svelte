@@ -91,18 +91,18 @@
 
 <style>
   .wrap { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
-  .pitch { background-color: #16273f; color: #eaf6f4; padding: 40px max(40px, env(safe-area-inset-left)); display: flex; flex-direction: column; justify-content: space-between; gap: 32px; }
-  :global(:root[data-theme='dark']) .pitch { background-color: #0f1a2b; }
-  @media (prefers-color-scheme: dark) { .pitch { background-color: #0f1a2b; } }
+  .pitch { background-color: #0c5550; color: #eaf6f4; padding: 40px max(40px, env(safe-area-inset-left)); display: flex; flex-direction: column; justify-content: space-between; gap: 32px; }
+  :global(:root[data-theme='dark']) .pitch { background-color: #0b2f2c; }
+  @media (prefers-color-scheme: dark) { .pitch { background-color: #0b2f2c; } }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; }
-  .logo { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 3px; background: #fff; color: #16273f; font-weight: 700; }
+  .logo { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #eaf6f4; color: #0c5550; font-weight: 700; }
   .claim h1 { color: #fff; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.2; font-weight: 650; max-width: 14ch; }
   .claim ul { list-style: none; padding: 0; margin: 28px 0 0; display: flex; flex-direction: column; gap: 14px; max-width: 44ch; }
   .claim li { display: flex; gap: 12px; align-items: baseline; color: #cfe6e2; font-size: 15px; }
-  .n { flex: none; width: 20px; height: 20px; border: 1px solid rgb(255 255 255 / .4); display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; color: #fff; border-radius: 2px; }
+  .n { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgb(255 255 255 / .35); display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; color: #fff; }
   .lang { display: flex; gap: 4px; }
-  .lang button { background: none; border: 1px solid rgb(255 255 255 / .3); color: #cfe6e2; border-radius: 4px; padding: 4px 10px; font: 600 12px var(--font); cursor: pointer; }
-  .lang button.on { background: #fff; color: #16273f; }
+  .lang button { background: none; border: 1px solid rgb(255 255 255 / .3); color: #cfe6e2; border-radius: 8px; padding: 4px 10px; font: 600 12px var(--font); cursor: pointer; }
+  .lang button.on { background: #eaf6f4; color: #0c5550; }
   .panel { display: grid; place-items: center; padding: 32px max(20px, env(safe-area-inset-right)) 32px 20px; }
   .box { width: min(400px, 100%); display: flex; flex-direction: column; gap: 22px; }
   .ms { gap: 10px; }
@@ -110,5 +110,5 @@
   .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
   .switch, .center { text-align: center; }
   .link { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
-  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } .pitch { padding: 28px 20px; } .claim ul { display: none; } .claim h1 { font-size: 1.7rem; } }
+  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } .pitch { padding: 28px 20px; }  .claim h1 { font-size: 1.7rem; } }
 </style>

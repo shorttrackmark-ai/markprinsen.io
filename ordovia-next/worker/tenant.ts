@@ -325,7 +325,7 @@ export class TenantDO extends DurableObject {
     // ---------- everyone
     R('GET', '/home', (c) => {
       const me = c.me!;
-      const startable = this.sql.all<Row>("SELECT id, name, description FROM processes WHERE status = 'active' ORDER BY name").filter(p => {
+      const startable = this.sql.all<Row>("SELECT id, name, description, department FROM processes WHERE status = 'active' ORDER BY name").filter(p => {
         const body = this.published<ProcessBody>('process', p.id as number);
         return body && (!body.starters.length || me.admin || me.roles.some(r => body.starters.map(s => s.toLowerCase()).includes(r.toLowerCase())));
       });

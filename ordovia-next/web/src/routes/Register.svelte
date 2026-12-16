@@ -6,12 +6,18 @@
   import FormView from '../lib/ui/FormView.svelte';
   import Dialog from '../lib/ui/Dialog.svelte';
   import { fillFromCode } from '$shared/codes';
+  import Panes from '../lib/ui/Panes.svelte';
   import ScanDialog from '../lib/ui/ScanDialog.svelte';
   import Labels, { type Label } from '../lib/ui/Labels.svelte';
 
   let { params }: { params: { id: string } } = $props();
   let reg = $state<any>(null), options = $state<Record<string, any[]>>({}), q = $state('');
   let open = $state(false), editing = $state<any>(null), values = $state<Record<string, unknown>>({}), errors = $state<Record<string, string>>({}), history = $state<any[]>([]);
+  // the left pane lists every register, so a company with many registers can jump between them
+  let regs = $state<any[]>([]), sel = $state(params.id);
+  api.get('/registers').then(r => (regs = r));
+  $effect(() => { if (sel !== params.id) location.hash = '#/registers/' + sel; });
+  const groups = $derived(regs.map(r => ({ key: String(r.id), label: r.name, count: r.count })));
   const load = () => api.get(`/registers/${params.id}`).then(r => (reg = r));
   load(); api.get(`/forms/${params.id}/options`).then(o => (options = o));
 
@@ -45,9 +51,10 @@
 </script>
 
 <div class="page wide">
+  <Panes title={t('reg.title')} {groups} bind:selected={sel}>
   {#if !reg}<div class="skeleton" style="height:240px"></div>
   {:else}
-    <div class="page-head"><div class="titles"><a class="crumb" href="#/registers">← {t('reg.title')}</a><h1>{reg.name}</h1>{#if reg.description}<p class="muted">{reg.description}</p>{/if}</div>
+    <div class="page-head"><div class="titles"><h1>{reg.name}</h1>{#if reg.description}<p class="muted">{reg.description}</p>{/if}</div>
       <input class="input search" type="search" placeholder={t('search')} bind:value={q} aria-label={t('search')} />
       <button class="btn" onclick={() => (scanOpen = true)}><ScanLine size={16} />{t('scan.title')}</button>
       {#if shown.length}<button class="btn" onclick={() => (labels = shown.map(labelOf))} title={t('lbl.all')}><Tag size={16} /><span class="lbl">{t('lbl.make')}</span></button>{/if}
@@ -61,6 +68,7 @@
       </table>
     </div>
   {/if}
+  </Panes>
 </div>
 
 <Dialog bind:open title={editing ? t('reg.edit') : t('reg.add')}>
