@@ -36,7 +36,7 @@
 
 <style>
   .search { max-width: 260px; }
-  .glyph { width: 34px; height: 34px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-strong); display: grid; place-items: center; flex: none; }
+  .glyph { width: 34px; height: 34px; border-radius: 4px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); display: grid; place-items: center; flex: none; }
   .meta { white-space: nowrap; }
   @media (max-width: 600px) { .meta { display: none; } }
 </style>

@@ -59,7 +59,7 @@
 <style>
   .chain { display: flex; align-items: center; gap: 18px; border-left: 4px solid var(--ok); }
   .chain.bad { border-left-color: var(--danger); }
-  .seal { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; }
+  .seal { width: 52px; height: 52px; border-radius: 4px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--ok); flex: none; }
   .bad .seal { background: var(--danger-soft); color: var(--danger); }
   .chain .main { flex: 1; display: flex; flex-direction: column; gap: 4px; }
   .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }

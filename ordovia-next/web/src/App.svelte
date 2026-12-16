@@ -118,21 +118,21 @@
 
 <style>
   .boot { height: 100vh; display: grid; place-items: center; }
-  .logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-weight: 760; font-size: 15px; flex: none; }
+  .logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font-weight: 760; font-size: 15px; flex: none; }
   .shell { display: grid; grid-template-columns: var(--side) 1fr; min-height: 100vh; }
   .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px; padding: 16px 12px; border-right: 1px solid var(--line); background: var(--surface); overflow-y: auto; }
   .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
-  .company { font-weight: 680; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .company { font-weight: 680; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .brand .close { display: none; margin-left: auto; }
   nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
   .group { padding: 18px 10px 6px; }
-  .nav { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 9px; color: var(--ink-2); font-weight: 540; text-decoration: none !important; }
+  .nav { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 4px; color: var(--ink-2); font-weight: 540; text-decoration: none !important; }
   .nav:hover { background: var(--surface-2); color: var(--ink); }
   .nav.on { background: var(--accent-soft); color: var(--accent-strong); }
   .nav span { flex: 1; }
   .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; display: grid; place-items: center; }
   .me { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
-  .who { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; color: var(--muted); text-decoration: none !important; }
+  .who { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 4px; color: var(--muted); text-decoration: none !important; }
   .who:hover, .who.on { background: var(--surface-2); }
   .who-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .who-text b { color: var(--ink); font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -150,7 +150,7 @@
   :global(.page-head > .titles) { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
   :global(.crumb) { font-size: 13px; color: var(--muted); }
   .toasts { position: fixed; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; z-index: 100; }
-  .toast { padding: 11px 16px; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 560; box-shadow: var(--shadow-lg); animation: rise .2s ease-out; max-width: 380px; }
+  .toast { padding: 11px 16px; border-radius: 4px; background: var(--ink); color: var(--bg); font-weight: 560; box-shadow: var(--shadow-lg); animation: rise .2s ease-out; max-width: 380px; }
   .toast.danger { background: var(--danger); color: #fff; }
   @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
   @media (max-width: 880px) {

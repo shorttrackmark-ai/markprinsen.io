@@ -17,7 +17,7 @@
 <style>
   dialog { border: 0; padding: 0; border-radius: var(--r-lg); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); width: min(620px, calc(100vw - 24px)); max-height: calc(100vh - 32px); }
   dialog.wide { width: min(900px, calc(100vw - 24px)); }
-  dialog::backdrop { background: rgb(10 20 19 / .45); backdrop-filter: blur(2px); }
+  dialog::backdrop { background: rgb(10 20 19 / .45);  }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 1; }
   .body { padding: 20px; }
 </style>

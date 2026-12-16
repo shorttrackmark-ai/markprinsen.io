@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { Plus } from 'lucide-svelte';
+  import { Plus, ScanLine, Tag } from 'lucide-svelte';
   import { api, ApiError } from '../lib/api';
-  import { toast } from '../lib/state.svelte';
+  import { toast, route } from '../lib/state.svelte';
   import { t, fmtValue, fmtDate } from '../lib/i18n.svelte';
   import FormView from '../lib/ui/FormView.svelte';
   import Dialog from '../lib/ui/Dialog.svelte';
-  import Timeline from '../lib/ui/Timeline.svelte';
+  import { fillFromCode } from '$shared/codes';
+  import ScanDialog from '../lib/ui/ScanDialog.svelte';
+  import Labels, { type Label } from '../lib/ui/Labels.svelte';
 
   let { params }: { params: { id: string } } = $props();
   let reg = $state<any>(null), options = $state<Record<string, any[]>>({}), q = $state('');
@@ -17,6 +19,20 @@
   const shown = $derived((reg?.records || []).filter((r: any) => !q || JSON.stringify(r.data).toLowerCase().includes(q.toLowerCase())));
   const cell = (f: any, d: any) => fmtValue(f.type === 'person' || f.type === 'record' ? d[f.key + '_label'] : d[f.key]);
 
+  let scanOpen = $state(false), labels = $state<Label[] | null>(null);
+  const scanKey = $derived((reg?.fields || []).find((f: any) => f.type === 'scan')?.key as string | undefined);
+  const titleOf = (r: any) => { const f = (reg?.fields || []).find((x: any) => x.type === 'text' || x.type === 'choice'); return f && r.data[f.key] ? String(r.data[f.key]) : '#' + r.id; };
+  const labelOf = (r: any): Label => ({ title: titleOf(r), code: scanKey ? String(r.data[scanKey] ?? '') : '', link: location.origin + '/#/registers/' + params.id + '?r=' + r.id });
+  // a scan: our own QR link opens that item; any other code is looked up in the scan field (or any field)
+  function scanned(raw: string) {
+    const m = /#\/registers\/(\d+)\?r=(\d+)/.exec(raw);
+    if (m && raw.startsWith(location.origin)) { if (m[1] === params.id) { const r = reg.records.find((x: any) => x.id === Number(m[2])); if (r) return edit(r); } else { location.hash = '/registers/' + m[1] + '?r=' + m[2]; return; } }
+    const hit = reg.records.find((r: any) => (scanKey ? r.data[scanKey] === raw : Object.values(r.data).some(v => v === raw)));
+    if (hit) { toast(t('scan.found')); return edit(hit); }
+    toast(t('scan.unknown', { c: raw }), 'info');
+    if (scanKey) { add(); values = fillFromCode(raw, reg.fields, scanKey).values; }
+  }
+  $effect(() => { const id = route.query.get('r'); if (reg && id) { const r = reg.records.find((x: any) => x.id === Number(id)); if (r && editing?.id !== r.id) edit(r); } });
   function add() { editing = null; values = {}; errors = {}; history = []; open = true; }
   async function edit(r: any) { editing = r; values = { ...r.data }; errors = {}; open = true; history = await api.get(`/records/${r.id}/history`); }
   async function save(input: Record<string, unknown>) {
@@ -33,6 +49,8 @@
   {:else}
     <div class="page-head"><div class="titles"><a class="crumb" href="#/registers">← {t('reg.title')}</a><h1>{reg.name}</h1>{#if reg.description}<p class="muted">{reg.description}</p>{/if}</div>
       <input class="input search" type="search" placeholder={t('search')} bind:value={q} aria-label={t('search')} />
+      <button class="btn" onclick={() => (scanOpen = true)}><ScanLine size={16} />{t('scan.title')}</button>
+      {#if shown.length}<button class="btn" onclick={() => (labels = shown.map(labelOf))} title={t('lbl.all')}><Tag size={16} /><span class="lbl">{t('lbl.make')}</span></button>{/if}
       <button class="btn primary" onclick={add}><Plus size={16} />{t('reg.add')}</button></div>
     <div class="card table-wrap">
       <table class="table">
@@ -49,11 +67,15 @@
   <FormView fields={reg.fields} {options} bind:values bind:errors onsubmit={save}>
     {#snippet actions({ busy })}<button class="btn primary" disabled={busy}>{t('b.save')}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>{t('cancel')}</button>{/snippet}
   </FormView>
+  {#if editing}<button type="button" class="btn" style="margin-top:12px" onclick={() => (labels = [labelOf(editing)])}><Tag size={16} />{t('lbl.make')}</button>{/if}
   {#if history.length}
     <div class="hist"><h3>{t('reg.history')}</h3>
       <ul>{#each history.slice().reverse() as e}<li><span class="muted small">{fmtDate(e.at, true)} · {e.actor_name || t('as.system')}</span><div>{e.kind === 'record.created' || !e.data?.changes ? '+' : changeText(e)}</div></li>{/each}</ul></div>
   {/if}
 </Dialog>
+
+<ScanDialog bind:open={scanOpen} onresult={scanned} />
+{#if labels}<Labels {labels} onclose={() => (labels = null)} />{/if}
 
 <style>
   .search { max-width: 240px; }

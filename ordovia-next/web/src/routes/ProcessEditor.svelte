@@ -171,7 +171,7 @@
   .builder { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
   .shead { padding: 14px 16px 8px; }
   .slist { list-style: none; margin: 0; padding: 0 8px; display: flex; flex-direction: column; gap: 2px; }
-  .sitem { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+  .sitem { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
   .sitem:hover { background: var(--surface-2); }
   .sitem.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
   .sitem .n { width: 18px; font-size: 12px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
@@ -181,7 +181,7 @@
   .sitem.end { opacity: .85; }
   .add { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 16px 16px; border-top: 1px solid var(--line); margin-top: 10px; }
   .props { display: flex; flex-direction: column; gap: 16px; }
-  .route { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--surface-2); }
+  .route { border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--surface-2); }
   .slim { width: auto; min-height: 32px; padding: 4px 9px; }
   .setrow { display: grid; grid-template-columns: 1fr auto 1.4fr auto; gap: 6px; align-items: center; }
   @media (max-width: 760px) { .builder { grid-template-columns: 1fr; } }

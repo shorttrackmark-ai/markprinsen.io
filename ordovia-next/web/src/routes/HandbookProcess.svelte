@@ -72,11 +72,11 @@
   .layout { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px; align-items: start; }
   .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
   .steps > li { display: flex; gap: 14px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
-  .num { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-strong); font-weight: 700; font-size: 12.5px; }
+  .num { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); border-radius: 3px; font-weight: 700; font-size: 12.5px; }
   .end .num { background: var(--surface-2); color: var(--muted); font-size: 10px; }
   .automation .num { background: var(--surface-2); color: var(--muted); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-  .instr { margin-top: 6px; padding: 10px 12px; background: var(--surface-2); border-radius: 10px; font-size: 13.5px; }
+  .instr { margin-top: 6px; padding: 10px 12px; background: var(--surface-2); border-radius: 4px; font-size: 13.5px; }
   .routes { margin: 4px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
   .diagram-card { position: sticky; top: 20px; display: flex; flex-direction: column; gap: 10px; }
   @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } .diagram-card { position: static; } }

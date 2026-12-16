@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Plus, ArrowUp, ArrowDown, Trash2, Type, AlignLeft, Hash, Calendar, ListChecks, CircleDot, ToggleLeft, User, Database, Calculator, Heading } from 'lucide-svelte';
+  import { Plus, ArrowUp, ArrowDown, Trash2, Type, AlignLeft, Hash, Calendar, ListChecks, CircleDot, ToggleLeft, User, Database, Calculator, Heading, ScanLine } from 'lucide-svelte';
   import type { Field, FieldType } from '$shared/model';
   import { formProblems } from '$shared/logic';
   import { api, ApiError } from '../lib/api';
@@ -21,7 +21,7 @@
   const types: { type: FieldType; icon: any }[] = [
     { type: 'text', icon: Type }, { type: 'textarea', icon: AlignLeft }, { type: 'number', icon: Hash }, { type: 'date', icon: Calendar },
     { type: 'choice', icon: CircleDot }, { type: 'multi', icon: ListChecks }, { type: 'yesno', icon: ToggleLeft }, { type: 'person', icon: User },
-    { type: 'record', icon: Database }, { type: 'calc', icon: Calculator }, { type: 'section', icon: Heading },
+    { type: 'record', icon: Database }, { type: 'calc', icon: Calculator }, { type: 'scan', icon: ScanLine }, { type: 'section', icon: Heading },
   ];
   const iconOf = (ty: string) => types.find(x => x.type === ty)?.icon || Type;
   const snapshot = () => JSON.stringify({ n: def?.name, d: def?.description, o: def?.owner, dep: def?.department, r: def?.review_at, k: def?.kind, f: def?.fields });
@@ -141,7 +141,7 @@
   .fields { display: flex; flex-direction: column; }
   .fhead { padding: 14px 16px 8px; }
   .flist { list-style: none; margin: 0; padding: 0 8px; display: flex; flex-direction: column; gap: 2px; }
-  .fitem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+  .fitem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
   .fitem:hover { background: var(--surface-2); }
   .fitem.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
   .fitem .main { min-width: 0; display: flex; flex-direction: column; }
@@ -149,7 +149,7 @@
   .fitem .sub { font-size: 12px; }
   .palette { padding: 14px 16px 16px; border-top: 1px solid var(--line); margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
   .types { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
-  .type { display: flex; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink-2); font: 520 12.5px var(--font); cursor: pointer; }
+  .type { display: flex; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink-2); font: 520 12.5px var(--font); cursor: pointer; }
   .type:hover { border-color: var(--accent); color: var(--accent-strong); }
   .props { display: flex; flex-direction: column; gap: 14px; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

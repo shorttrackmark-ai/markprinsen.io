@@ -2,7 +2,11 @@
   import type { Snippet } from 'svelte';
   import type { Field } from '$shared/model';
   import { compute, validate } from '$shared/logic';
+  import { fillFromCode } from '$shared/codes';
+  import { toast } from '../state.svelte';
+  import { ScanLine } from 'lucide-svelte';
   import { t, errText, fmtValue } from '../i18n.svelte';
+  import ScanDialog from './ScanDialog.svelte';
 
   type Opt = { id: number; name: string; data: Record<string, unknown> };
   let { fields, options = {}, context = {}, values = $bindable({}), errors = $bindable({}), readonly = false, onsubmit, actions }: {
@@ -22,7 +26,14 @@
     return out;
   });
   const calc = $derived(compute({ kind: 'step', fields }, values, { ...context, ...linked }));
-  let busy = $state(false);
+  let busy = $state(false), scanFor = $state<string | null>(null), scanOpen = $state(false);
+  // one scan can fill several fields: a plain code goes in the field you pressed, a structured code (QR with data, GS1 barcode) in the fields it belongs to
+  const hasScan = $derived(fields.some(f => f.type === 'scan') && !readonly);
+  function scanned(code: string) {
+    const r = fillFromCode(code, fields, scanFor);
+    Object.assign(values, r.values); scanFor = null;
+    toast(r.matched > 1 ? t('scan.filled', { n: r.matched }) : r.matched === 1 ? t('scan.filled1') : t('scan.nomatch'), r.matched ? 'ok' : 'info');
+  }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -39,6 +50,7 @@
 </script>
 
 <form class="fv" onsubmit={submit} novalidate>
+  {#if hasScan}<button type="button" class="btn scanall" onclick={() => { scanFor = null; scanOpen = true; }}><ScanLine size={18} />{t('scan.fill')}</button>{/if}
   <div class="grid">
     {#each fields as f (f.key)}
       {#if calc.visible[f.key]}
@@ -70,6 +82,11 @@
                 <select id={'f-' + f.key} class="input" value={values[f.key] ?? ''} onchange={(e) => (values[f.key] = e.currentTarget.value ? Number(e.currentTarget.value) : null)} disabled={readonly}>
                   <option value="">—</option>{#each options[f.key] || [] as o}<option value={o.id}>{o.name}</option>{/each}
                 </select>
+              {:else if f.type === 'scan'}
+                <div class="scanrow">
+                  <input id={'f-' + f.key} class="input mono" type="text" bind:value={values[f.key] as string} disabled={readonly} maxlength={f.max ?? 200} autocapitalize="off" autocomplete="off" enterkeyhint="next" />
+                  {#if !readonly}<button type="button" class="btn" onclick={() => { scanFor = f.key; scanOpen = true; }} aria-label={t('scan.title')}><ScanLine size={18} /><span class="lbl">{t('scan.btn')}</span></button>{/if}
+                </div>
               {:else if f.type === 'calc'}
                 <div class="input calc" id={'f-' + f.key} aria-live="polite">{fmtValue(calc.values[f.key])}</div>
               {:else}
@@ -84,6 +101,7 @@
   </div>
   {#if !readonly && actions}<div class="actions">{@render actions({ busy })}</div>{/if}
 </form>
+<ScanDialog bind:open={scanOpen} onresult={scanned} />
 
 <style>
   .fv { display: flex; flex-direction: column; gap: 20px; }
@@ -91,6 +109,8 @@
   .grid > * { grid-column: span 2; }
   .grid > .half { grid-column: span 1; }
   .section-title { margin-top: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .scanrow { display: flex; gap: 8px; } .scanrow .input { flex: 1; min-width: 0; } .mono { font-family: ui-monospace, monospace; }
+  .scanall { align-self: flex-start; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; }
   @media (max-width: 560px) { .grid > .half { grid-column: span 2; } }
 </style>

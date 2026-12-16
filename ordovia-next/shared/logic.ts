@@ -91,7 +91,7 @@ export function validate(form: FormBody, values: Ctx, visible: Record<string, bo
     if (f.type === 'number') {
       if (f.min != null && (v as number) < f.min) errors[f.key] = `min:${f.min}`;
       else if (f.max != null && (v as number) > f.max) errors[f.key] = `max:${f.max}`;
-    } else if (f.type === 'text' || f.type === 'textarea') {
+    } else if (f.type === 'text' || f.type === 'textarea' || f.type === 'scan') {
       const n = String(v).length;
       if (f.min != null && n < f.min) errors[f.key] = `minlen:${f.min}`;
       else if (f.max != null && n > f.max) errors[f.key] = `maxlen:${f.max}`;

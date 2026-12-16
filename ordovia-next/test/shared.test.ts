@@ -103,3 +103,61 @@ describe('processes', () => {
     expect(long.st).toMatchObject({ status: 'done', outcome: 'Rejected' });
   });
 });
+
+// ---------------------------------------------------------------- labels: codes must be readable by a real decoder
+import { code128Modules, code128Values } from '../web/src/lib/code128';
+import { qrMatrix } from '../web/src/lib/qr';
+import { MultiFormatReader, BarcodeFormat, DecodeHintType, BinaryBitmap, HybridBinarizer, RGBLuminanceSource } from '@zxing/library';
+
+function decodeGrid(rows: boolean[][], scale: number, quiet: number) {
+  const h = rows.length, w = rows[0].length, W = (w + quiet * 2) * scale, H = (h + quiet * 2) * scale;
+  const px = new Uint8ClampedArray(W * H).fill(255);
+  rows.forEach((r, y) => r.forEach((on, x) => { if (on) for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) px[((y + quiet) * scale + dy) * W + (x + quiet) * scale + dx] = 0; }));
+  const reader = new MultiFormatReader();
+  reader.setHints(new Map<DecodeHintType, unknown>([[DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_128, BarcodeFormat.QR_CODE]], [DecodeHintType.TRY_HARDER, true]]));
+  return reader.decode(new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(px, W, H)))).getText();
+}
+describe('labels', () => {
+  it('Code 128: every pattern is 11 modules wide and the checksum is right', () => {
+    expect(code128Values('A')).toEqual([104, 33, (104 + 33) % 103, 106]);
+    const v = code128Values('PUMP-0042'); expect(code128Modules('PUMP-0042').reduce((a, b) => a + b, 0)).toBe((v.length - 1) * 11 + 13);
+  });
+  it('Code 128 is decoded by a real reader', () => {
+    for (const code of ['PUMP-0042', 'A1', 'Kast 7 / plank 3']) {
+      const bars: boolean[] = []; let on = true;
+      for (const m of code128Modules(code)) { for (let i = 0; i < m; i++) bars.push(on); on = !on; }
+      expect(decodeGrid(Array.from({ length: 40 }, () => bars), 3, 10)).toBe(code);
+    }
+  });
+  it('QR is decoded by a real reader', () => {
+    const text = 'https://ordovia-next.example/#/registers/12?r=34';
+    expect(decodeGrid(qrMatrix(text), 6, 4)).toBe(text);
+  });
+});
+
+// ---------------------------------------------------------------- codes → fields
+import { parseCode, fillFromCode, toIsoDate } from '../shared/codes';
+import type { Field } from '../shared/model';
+const F = (key: string, label: string, type: Field['type'], extra: Partial<Field> = {}): Field => ({ key, label, type, ...extra });
+describe('codes', () => {
+  const fields = [F('naam', 'Naam', 'text'), F('code', 'Code', 'scan'), F('partij', 'Partijnummer', 'text'), F('houdbaar_tot', 'Houdbaar tot', 'date'), F('aantal', 'Aantal', 'number'), F('soort', 'Soort', 'choice', { options: ['Pomp', 'Motor'] })];
+  it('a plain code goes into the scan field', () => {
+    expect(fillFromCode('PUMP-0042', fields).values).toEqual({ code: 'PUMP-0042' });
+    expect(fillFromCode('X', fields, 'partij').values).toEqual({ partij: 'X' });
+  });
+  it('JSON and key=value fill several fields, with the right types', () => {
+    expect(fillFromCode('{"naam":"Pomp 3","partijnummer":"A12","aantal":"4","soort":"pomp","onbekend":1}', fields).values).toEqual({ naam: 'Pomp 3', partij: 'A12', aantal: 4, soort: 'Pomp' });
+    expect(fillFromCode('naam=Motor 1;houdbaar_tot=01-03-2027;aantal=2,5', fields).values).toEqual({ naam: 'Motor 1', houdbaar_tot: '2027-03-01', aantal: 2.5 });
+    expect(fillFromCode('https://x.nl/p?naam=Pomp+4&partij=B7', fields).values).toEqual({ naam: 'Pomp 4', partij: 'B7' });
+  });
+  it('GS1: article number, batch and expiry date land in the matching fields', () => {
+    const r = fillFromCode('(01)08712345678906(10)A12(17)270301(30)12', fields);
+    expect(r.values).toEqual({ code: '08712345678906', partij: 'A12', houdbaar_tot: '2027-03-01', aantal: 12 });
+  });
+  it('dates, and refusing what does not fit', () => {
+    expect(toIsoDate('270200')).toBe('2027-02-28');
+    expect(toIsoDate('20271301')).toBeNull();
+    expect(fillFromCode('{"soort":"Boor"}', fields).values).toEqual({});
+    expect(parseCode('HELLO:WORLD').structured).toBe(false);
+  });
+});

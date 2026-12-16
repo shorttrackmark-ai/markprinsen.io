@@ -58,12 +58,13 @@ export class TenantDO extends DurableObject {
     return token;
   }
 
-  async init(o: { company: string; name: string; email: string; password: string; demo: boolean; lang: string }): Promise<{ token: string }> {
+  async init(o: { company: string; name: string; email: string; password: string; demo: boolean; lang: string; try?: boolean }): Promise<{ token: string }> {
     if (this.sql.value('SELECT count(*) FROM people')) throw new Error('already initialised');
     const pw = await hashPassword(o.password);
     const demoPw = o.demo ? await hashPassword('demo1234') : '';
     return this.sql.tx(() => {
       this.setSetting('company', o.company);
+      if (o.try) this.setSetting('demo', '1');
       this.setSetting('lang', o.lang === 'en' ? 'en' : 'nl');
       const id = this.sql.insert('INSERT INTO people(name, email, pw_hash, admin, roles, created_at) VALUES (?,?,?,?,?,?)', o.name, o.email.toLowerCase(), pw, 1, '["Kwaliteit"]', now());
       const me = this.meOf(id)!;
@@ -119,6 +120,13 @@ export class TenantDO extends DurableObject {
   meOf(id: number): Me | null {
     const p = this.sql.one<Row>('SELECT id, name, email, department, roles, admin FROM people WHERE id = ?', id);
     return p ? { id: p.id as number, name: p.name as string, email: p.email as string, department: (p.department as string) ?? null, roles: parse(p.roles, []), admin: !!p.admin } : null;
+  }
+
+  /** Throw-away demo companies only: delete everything this company stored. */
+  async wipe(): Promise<boolean> {
+    if (this.setting('demo') !== '1') return false;
+    await this.ctx.storage.deleteAll();
+    return true;
   }
 
   /** Cron: flag overdue tasks once, in the audit trail. */
@@ -190,6 +198,12 @@ export class TenantDO extends DurableObject {
     if (!v) return null;
     const r = this.sql.one<{ body: string }>('SELECT body FROM versions WHERE def = ? AND def_id = ? AND version = ?', def, id, v);
     return r ? { ...parse<T>(r.body, {} as T), version: v } : null;
+  }
+  /** A scanned code identifies one thing: the same code may exist only once in a register. */
+  private scanTaken(f: FormBody, formId: number, data: Row, exceptId: number): Record<string, string> {
+    const errs: Record<string, string> = {};
+    for (const fd of f.fields) if (fd.type === 'scan' && data[fd.key] != null && data[fd.key] !== '' && this.sql.value('SELECT id FROM records WHERE form_id = ? AND id != ? AND json_extract(data, ?) = ?', formId, exceptId, '$.' + fd.key, data[fd.key])) errs[fd.key] = 'taken';
+    return errs;
   }
   private defRow(def: 'form' | 'process', r: Row) {
     const draft = parse<Row>(r.draft, {});
@@ -433,6 +447,8 @@ export class TenantDO extends DurableObject {
       const f = this.published<FormBody>('form', Number(p.id))!;
       const res = finalize(f, ((await c.body()).data || {}) as Row, {}, this.lookupFor(f));
       if (!res.ok) throw new HttpError(422, 'invalid', { errors: res.errors });
+      const dup = this.scanTaken(f, Number(p.id), res.data, 0);
+      if (Object.keys(dup).length) throw new HttpError(422, 'invalid', { errors: dup });
       return this.sql.tx(() => {
         const id = this.sql.insert('INSERT INTO records(form_id, version, data, created_by, created_at) VALUES (?,?,?,?,?)', f ? Number(p.id) : 0, f.version, JSON.stringify(res.data), c.me!.id, now());
         this.audit(c.me, 'record.created', `record:${id}`, { register: meta!.name, data: res.data });
@@ -446,6 +462,8 @@ export class TenantDO extends DurableObject {
       const f = this.published<FormBody>('form', r!.form_id as number)!;
       const res = finalize(f, ((await c.body()).data || {}) as Row, {}, this.lookupFor(f));
       if (!res.ok) throw new HttpError(422, 'invalid', { errors: res.errors });
+      const dup = this.scanTaken(f, r!.form_id as number, res.data, r!.id as number);
+      if (Object.keys(dup).length) throw new HttpError(422, 'invalid', { errors: dup });
       const before = parse<Row>(r!.data, {});
       const changed = Object.fromEntries(Object.keys(res.data).filter(k => JSON.stringify(before[k]) !== JSON.stringify(res.data[k])).map(k => [k, { from: before[k] ?? null, to: res.data[k] }]));
       this.sql.tx(() => {

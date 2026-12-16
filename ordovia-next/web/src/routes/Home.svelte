@@ -57,11 +57,11 @@
 </div>
 
 <style>
-  .kind { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-strong); font-weight: 700; flex: none; }
-  .kind.approval { background: var(--info-soft); color: var(--info); }
+  .kind { width: 30px; height: 30px; border-radius: 4px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-weight: 700; flex: none; }
+  .kind.approval { color: var(--info); }
   .starts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; }
-  .start { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; color: inherit; text-decoration: none !important; transition: border-color .12s, transform .12s; }
-  .start:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .start { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; color: inherit; text-decoration: none !important; transition: border-color .12s; }
+  .start:hover { border-color: var(--accent); background: var(--surface-2); }
   .start b { font-weight: 620; }
-  .plus { width: 28px; height: 28px; border-radius: 8px; background: var(--surface-2); display: grid; place-items: center; color: var(--accent); margin-bottom: 4px; }
+  .plus { display: grid; place-items: center; width: 20px; height: 20px; color: var(--accent); margin-bottom: 2px; }
 </style>

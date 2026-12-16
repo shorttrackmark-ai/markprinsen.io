@@ -32,7 +32,7 @@ export interface Clause { field: string; op: Op; value?: string | number | boole
 export interface Cond { clauses: Clause[]; any?: boolean; formula?: string }
 
 // ---------------------------------------------------------------- forms
-export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'choice' | 'multi' | 'yesno' | 'person' | 'record' | 'calc' | 'section';
+export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'choice' | 'multi' | 'yesno' | 'person' | 'record' | 'calc' | 'section' | 'scan';
 export interface Field {
   key: string;
   label: string;
