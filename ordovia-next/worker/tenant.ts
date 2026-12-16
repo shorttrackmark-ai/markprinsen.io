@@ -1,0 +1,617 @@
+// One company's database and API. Runs inside a Durable Object, so every request for this company is handled
+// one at a time against its own SQLite database: a change and its audit event always commit together.
+import { DurableObject } from 'cloudflare:workers';
+import { Sql, HttpError, json, now, parse, hashPassword, verifyPassword, randomToken, tokenHash, readCookie, COOKIE_SESSION, validEmail } from './util';
+import { MIGRATIONS } from './schema';
+import { eventHash, GENESIS, verifyChain, type AuditEvent } from '../shared/audit';
+import { finalize, formProblems, processProblems, enter, proceed, type CaseState, type Lookup } from '../shared/logic';
+import { KEY_RE, type Assignee, type Field, type FormBody, type ProcessBody, type Step, type Person } from '../shared/model';
+import type { MsIdentity } from './msauth';
+import { seedDemo } from './seed';
+
+const SESSION_DAYS = 14;
+export const TABLE = { form: 'forms', process: 'processes' } as const;
+type Row = Record<string, unknown>;
+interface Me { id: number; name: string; email: string; department: string | null; roles: string[]; admin: boolean }
+interface Ctx { req: Request; url: URL; me: Me | null; body: () => Promise<Row> }
+type Handler = (c: Ctx, p: Record<string, string>) => unknown | Promise<unknown>;
+
+export class TenantDO extends DurableObject {
+  sql: Sql;
+  private routes: { method: string; re: RegExp; keys: string[]; fn: Handler; admin: boolean; open: boolean }[] = [];
+
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env as never);
+    this.sql = new Sql(ctx.storage);
+    this.migrate();
+    this.registerRoutes();
+  }
+
+  private migrate() {
+    this.sql.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY)');
+    const done = new Set(this.sql.all<{ n: number }>('SELECT n FROM _migrations').map(r => r.n));
+    MIGRATIONS.forEach((m, i) => { if (!done.has(i)) this.sql.tx(() => { this.sql.exec(m); this.sql.run('INSERT INTO _migrations(n) VALUES (?)', i); }); });
+  }
+
+  // ================================================================ audit trail
+  audit(actor: Me | null, kind: string, subject: string, data: unknown = {}) {
+    const last = this.sql.one<{ id: number; hash: string }>('SELECT id, hash FROM events ORDER BY id DESC LIMIT 1');
+    const e = { id: (last?.id ?? 0) + 1, at: now(), actor: actor?.id ?? null, actor_name: actor?.name ?? null, kind, subject, data, prev: last?.hash ?? GENESIS };
+    this.sql.run('INSERT INTO events(id, at, actor, actor_name, kind, subject, data, prev, hash) VALUES (?,?,?,?,?,?,?,?,?)',
+      e.id, e.at, e.actor, e.actor_name, e.kind, e.subject, JSON.stringify(data), e.prev, eventHash(e));
+  }
+  private events(where = '1=1', ...b: unknown[]): AuditEvent[] {
+    return this.sql.all<Row>(`SELECT * FROM events WHERE ${where} ORDER BY id`, ...b).map(r => ({ ...(r as unknown as AuditEvent), data: parse(r.data, {}) }));
+  }
+
+  // ================================================================ sign-in (called by the Worker over RPC)
+  setting(key: string): string | null { return this.sql.value<string>('SELECT value FROM settings WHERE key = ?', key); }
+  private setSetting(key: string, value: string | null) {
+    if (value == null) this.sql.run('DELETE FROM settings WHERE key = ?', key);
+    else this.sql.run('INSERT INTO settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
+  }
+  private newSession(personId: number): string {
+    const token = randomToken();
+    const exp = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString().slice(0, 19).replace('T', ' ');
+    this.sql.run('DELETE FROM sessions WHERE expires_at < ?', now());
+    this.sql.run('INSERT INTO sessions(token_hash, person_id, expires_at) VALUES (?,?,?)', tokenHash(token), personId, exp);
+    return token;
+  }
+
+  async init(o: { company: string; name: string; email: string; password: string; demo: boolean; lang: string }): Promise<{ token: string }> {
+    if (this.sql.value('SELECT count(*) FROM people')) throw new Error('already initialised');
+    const pw = await hashPassword(o.password);
+    const demoPw = o.demo ? await hashPassword('demo1234') : '';
+    return this.sql.tx(() => {
+      this.setSetting('company', o.company);
+      this.setSetting('lang', o.lang === 'en' ? 'en' : 'nl');
+      const id = this.sql.insert('INSERT INTO people(name, email, pw_hash, admin, roles, created_at) VALUES (?,?,?,?,?,?)', o.name, o.email.toLowerCase(), pw, 1, '["Kwaliteit"]', now());
+      const me = this.meOf(id)!;
+      this.audit(me, 'company.created', 'company', { company: o.company });
+      if (o.demo) seedDemo(this, me, demoPw, o.lang === 'en' ? 'en' : 'nl');
+      return { token: this.newSession(id) };
+    });
+  }
+
+  async login(email: string, password: string): Promise<{ token: string } | null> {
+    const p = this.sql.one<{ id: number; pw_hash: string }>('SELECT id, pw_hash FROM people WHERE email = ? AND active = 1', email.trim());
+    const ok = await verifyPassword(password, p?.pw_hash);
+    if (!p || !ok) return null;
+    return this.sql.tx(() => { this.audit(this.meOf(p.id), 'auth.login', `person:${p.id}`, { method: 'password' }); return { token: this.newSession(p.id) }; });
+  }
+
+  /** Microsoft sign-in. `mode: 'link'` links the account (and, for an admin, the whole organisation) to the signed-in person. */
+  msSignIn(id: MsIdentity, o: { mode: 'login' | 'link'; sessionToken?: string | null }): { token?: string; linkedOrg?: boolean; error?: string } {
+    return this.sql.tx(() => {
+      if (o.mode === 'link') {
+        const me = o.sessionToken ? this.sessionUser(o.sessionToken) : null;
+        if (!me) return { error: 'signin' };
+        this.sql.run('UPDATE people SET ms_tid = ?, ms_oid = ? WHERE id = ?', id.tid, id.oid, me.id);
+        let linkedOrg = false;
+        if (me.admin) { this.setSetting('ms_tid', id.tid); linkedOrg = true; }
+        this.audit(me, 'auth.ms_linked', `person:${me.id}`, { tid: id.tid, organisation: linkedOrg });
+        return { token: o.sessionToken!, linkedOrg };
+      }
+      let p = this.sql.one<{ id: number }>('SELECT id FROM people WHERE ms_tid = ? AND ms_oid = ? AND active = 1', id.tid, id.oid);
+      const orgTid = this.setting('ms_tid');
+      if (!p && orgTid === id.tid && id.email) {
+        // Inside the organisation the admin linked, the organisation's own e-mail addresses can be trusted.
+        p = this.sql.one<{ id: number }>('SELECT id FROM people WHERE email = ? AND active = 1 AND ms_oid IS NULL', id.email);
+        if (p) this.sql.run('UPDATE people SET ms_tid = ?, ms_oid = ? WHERE id = ?', id.tid, id.oid, p.id);
+        else if (this.setting('ms_autojoin') === '1') {
+          const pid = this.sql.insert('INSERT INTO people(name, email, ms_tid, ms_oid, roles, created_at) VALUES (?,?,?,?,?,?)', id.name, id.email || `${id.oid}@microsoft`, id.tid, id.oid, '[]', now());
+          this.audit(null, 'person.joined', `person:${pid}`, { name: id.name, via: 'microsoft' });
+          p = { id: pid };
+        }
+      }
+      if (!p) return { error: 'unknown' };
+      this.audit(this.meOf(p.id), 'auth.login', `person:${p.id}`, { method: 'microsoft' });
+      return { token: this.newSession(p.id) };
+    });
+  }
+
+  async logout(token: string) { this.sql.run('DELETE FROM sessions WHERE token_hash = ?', tokenHash(token)); }
+
+  private sessionUser(token: string): Me | null {
+    const r = this.sql.one<{ person_id: number }>('SELECT s.person_id FROM sessions s JOIN people p ON p.id = s.person_id WHERE s.token_hash = ? AND s.expires_at > ? AND p.active = 1', tokenHash(token), now());
+    return r ? this.meOf(r.person_id) : null;
+  }
+  meOf(id: number): Me | null {
+    const p = this.sql.one<Row>('SELECT id, name, email, department, roles, admin FROM people WHERE id = ?', id);
+    return p ? { id: p.id as number, name: p.name as string, email: p.email as string, department: (p.department as string) ?? null, roles: parse(p.roles, []), admin: !!p.admin } : null;
+  }
+
+  /** Cron: flag overdue tasks once, in the audit trail. */
+  tick(): number {
+    const due = this.sql.all<{ id: number; case_id: number; name: string }>("SELECT id, case_id, name FROM tasks WHERE status = 'open' AND due_at IS NOT NULL AND due_at < ? AND overdue_logged = 0 LIMIT 100", now());
+    this.sql.tx(() => { for (const t of due) { this.sql.run('UPDATE tasks SET overdue_logged = 1 WHERE id = ?', t.id); this.audit(null, 'task.overdue', `case:${t.case_id}`, { task: t.id, name: t.name }); } });
+    return due.length;
+  }
+
+  // ================================================================ HTTP
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    try {
+      const token = readCookie(req, COOKIE_SESSION);
+      const me = token ? this.sessionUser(token) : null;
+      let cached: Row | undefined;
+      const c: Ctx = { req, url, me, body: async () => (cached ??= (await req.json().catch(() => { throw new HttpError(400, 'Invalid JSON'); })) as Row) };
+      for (const r of this.routes) {
+        if (r.method !== req.method) continue;
+        const m = r.re.exec(url.pathname);
+        if (!m) continue;
+        if (!r.open && !me) throw new HttpError(401, 'signin');
+        if (r.admin && !me?.admin) throw new HttpError(403, 'admin');
+        const p: Record<string, string> = {}; r.keys.forEach((k, i) => (p[k] = decodeURIComponent(m[i + 1])));
+        const out = await r.fn(c, p);
+        return out instanceof Response ? out : json(out ?? { ok: true });
+      }
+      throw new HttpError(404, 'not_found');
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.message, ...(e.extra || {}) }, e.status);
+      console.error(e);
+      return json({ error: 'server', detail: String((e as Error).message || e) }, 500);
+    }
+  }
+  private route(method: string, path: string, fn: Handler, o: { admin?: boolean; open?: boolean } = {}) {
+    const keys: string[] = [];
+    const re = new RegExp('^/api' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
+    this.routes.push({ method, re, keys, fn, admin: !!o.admin, open: !!o.open });
+  }
+
+  // ================================================================ domain helpers
+  people(): Person[] {
+    return this.sql.all<Row>('SELECT id, name, email, department, roles, admin, active FROM people ORDER BY name')
+      .map(p => ({ id: p.id as number, name: p.name as string, email: p.email as string, department: (p.department as string) ?? null, roles: parse(p.roles, []), admin: !!p.admin, active: !!p.active }));
+  }
+  managerOf(dept: string | null): number | null { return dept ? this.sql.value<number>('SELECT manager FROM departments WHERE name = ?', dept) : null; }
+  matches(me: Me, a: Assignee, cs: { starter: number; data: Row }): boolean {
+    switch (a.kind) {
+      case 'starter': return cs.starter === me.id;
+      case 'person': return a.personId === me.id;
+      case 'role': return me.roles.some(r => r.toLowerCase() === a.role.toLowerCase());
+      case 'field': return Number(cs.data[a.field]) === me.id;
+      case 'manager': { const s = this.meOf(cs.starter); return this.managerOf(s?.department ?? null) === me.id; }
+    }
+  }
+  assigneeLabel(a: Assignee | undefined, lang = 'nl'): string {
+    const nl = lang === 'nl';
+    if (!a) return '–';
+    switch (a.kind) {
+      case 'starter': return nl ? 'Aanvrager' : 'Requester';
+      case 'manager': return nl ? 'Leidinggevende van de aanvrager' : "Requester's manager";
+      case 'role': return (nl ? 'Rol: ' : 'Role: ') + a.role;
+      case 'person': return this.meOf(a.personId)?.name || '?';
+      case 'field': return (nl ? 'Persoon uit veld ' : 'Person in field ') + a.field;
+    }
+  }
+  published<T>(def: 'form' | 'process', id: number, version?: number): (T & { version: number }) | null {
+    const v = version ?? this.sql.value<number>(`SELECT version FROM ${TABLE[def]} WHERE id = ?`, id);
+    if (!v) return null;
+    const r = this.sql.one<{ body: string }>('SELECT body FROM versions WHERE def = ? AND def_id = ? AND version = ?', def, id, v);
+    return r ? { ...parse<T>(r.body, {} as T), version: v } : null;
+  }
+  private defRow(def: 'form' | 'process', r: Row) {
+    const draft = parse<Row>(r.draft, {});
+    const pub = r.version ? this.sql.value<string>('SELECT body FROM versions WHERE def = ? AND def_id = ? AND version = ?', def, r.id, r.version) : null;
+    const { draft: _d, ...meta } = r;
+    return { ...meta, ...draft, dirty: !pub || JSON.stringify(parse(pub, {})) !== JSON.stringify(draft) };
+  }
+  lookupFor(form: FormBody): (f: Field, id: number) => Lookup | null {
+    return (f, id) => {
+      if (f.type === 'person') {
+        const p = this.sql.one<Row>('SELECT id, name, email, department, roles FROM people WHERE id = ? AND active = 1', id);
+        if (!p || (f.role && !parse<string[]>(p.roles, []).some(r => r.toLowerCase() === f.role!.toLowerCase()))) return null;
+        return { label: p.name as string, data: { name: p.name, email: p.email, department: p.department } };
+      }
+      const r = this.sql.one<Row>('SELECT id, data FROM records WHERE id = ? AND form_id = ?', id, f.recordForm);
+      if (!r) return null;
+      const data = parse<Row>(r.data, {});
+      return { label: recordLabel(this.published<FormBody>('form', f.recordForm!)?.fields || [], data, r.id as number), data };
+    };
+  }
+  private canSeeCase(me: Me, cs: Row): boolean {
+    if (me.admin || cs.starter === me.id) return true;
+    const tasks = this.sql.all<Row>('SELECT assignee, status, done_by FROM tasks WHERE case_id = ?', cs.id);
+    const data = parse<Row>(cs.data, {});
+    return tasks.some(t => t.done_by === me.id || (t.status === 'open' && this.matches(me, parse(t.assignee, { kind: 'starter' }), { starter: cs.starter as number, data })));
+  }
+  openTasksFor(me: Me) {
+    const rows = this.sql.all<Row>(`SELECT t.id, t.name, t.type, t.assignee, t.due_at, t.created_at, t.case_id, c.title, c.starter, c.data, p.name AS process
+      FROM tasks t JOIN cases c ON c.id = t.case_id JOIN processes p ON p.id = c.process_id WHERE t.status = 'open' ORDER BY coalesce(t.due_at, '9999'), t.id`);
+    return rows.filter(t => this.matches(me, parse(t.assignee, { kind: 'starter' }), { starter: t.starter as number, data: parse(t.data, {}) }))
+      .map(t => ({ id: t.id, name: t.name, type: t.type, case_id: t.case_id, title: t.title, process: t.process, due_at: t.due_at, created_at: t.created_at, overdue: !!(t.due_at && (t.due_at as string) < now()) }));
+  }
+
+  /** Engine adapter: writes tasks and audit events for one case. */
+  private io(me: Me | null, caseId: number) {
+    return {
+      now,
+      createTask: (s: Step, dueAt: string | null) => {
+        const id = this.sql.insert('INSERT INTO tasks(case_id, step_id, name, type, assignee, due_at, created_at) VALUES (?,?,?,?,?,?,?)', caseId, s.id, s.name, s.type, JSON.stringify(s.assignee || { kind: 'starter' }), dueAt, now());
+        this.audit(me, 'task.created', `case:${caseId}`, { task: id, step: s.id, name: s.name, assignee: s.assignee, due_at: dueAt });
+      },
+      log: (kind: string, data: Row) => this.audit(me, kind, `case:${caseId}`, data),
+    };
+  }
+  private saveCase(id: number, st: CaseState, p: ProcessBody & { version: number }, title?: string) {
+    this.sql.run('UPDATE cases SET data = ?, status = ?, outcome = ?, current = ?, closed_at = ?, title = coalesce(?, title) WHERE id = ?',
+      JSON.stringify(st.data), st.status, st.outcome, st.current, st.status === 'open' ? null : now(), title ?? null, id);
+  }
+
+  /** Start a case (also used by the demo seeder). */
+  startCase(me: Me, processId: number, input: Row): { caseId: number } {
+    const pr = this.sql.one<Row>('SELECT id, name, status FROM processes WHERE id = ?', processId);
+    if (!pr || pr.status !== 'active') throw new HttpError(404, 'not_found');
+    const p = this.published<ProcessBody>('process', processId)!;
+    if (p.starters.length && !me.admin && !me.roles.some(r => p.starters.map(s => s.toLowerCase()).includes(r.toLowerCase()))) throw new HttpError(403, 'not_allowed');
+    let data: Row = {};
+    if (p.startForm) {
+      const f = this.published<FormBody>('form', p.startForm)!;
+      const res = finalize(f, input, {}, this.lookupFor(f));
+      if (!res.ok) throw new HttpError(422, 'invalid', { errors: res.errors });
+      data = res.data;
+    }
+    const starter = this.meOf(me.id)!;
+    data.starter = { id: me.id, name: me.name, department: starter.department };
+    const title = `${pr.name} – ${me.name}`;
+    const caseId = this.sql.insert('INSERT INTO cases(process_id, version, title, data, starter, created_at) VALUES (?,?,?,?,?,?)', processId, p.version, title, JSON.stringify(data), me.id, now());
+    if (p.startForm) this.sql.run('INSERT INTO records(form_id, version, data, case_id, created_by, created_at) VALUES (?,?,?,?,?,?)', p.startForm, this.sql.value('SELECT version FROM forms WHERE id = ?', p.startForm), JSON.stringify(data), caseId, me.id, now());
+    this.audit(me, 'case.started', `case:${caseId}`, { process: pr.name, version: p.version, data });
+    const st: CaseState = { data, status: 'open', outcome: null, current: null };
+    enter(p, p.steps[0], st, this.io(me, caseId));
+    this.saveCase(caseId, st, p);
+    return { caseId };
+  }
+
+  completeTask(me: Me, taskId: number, b: Row): { caseId: number } {
+    const t = this.sql.one<Row>('SELECT * FROM tasks WHERE id = ?', taskId);
+    if (!t) throw new HttpError(404, 'not_found');
+    if (t.status !== 'open') throw new HttpError(409, 'task_done');
+    const cs = this.sql.one<Row>('SELECT * FROM cases WHERE id = ?', t.case_id)!;
+    const data = parse<Row>(cs.data, {});
+    if (!this.matches(me, parse(t.assignee, { kind: 'starter' }), { starter: cs.starter as number, data })) throw new HttpError(403, 'not_yours');
+    const p = this.published<ProcessBody>('process', cs.process_id as number, cs.version as number)!;
+    const step = p.steps.find(s => s.id === t.step_id)!;
+    let result: Row = {};
+    if (step.type === 'approval') {
+      const decision = b.decision === 'approve' || b.decision === 'reject' ? b.decision : null;
+      if (!decision) throw new HttpError(422, 'invalid', { errors: { decision: 'required' } });
+      if (decision === 'reject' && !String(b.comment || '').trim()) throw new HttpError(422, 'invalid', { errors: { comment: 'required' } });
+      result = { decision, comment: String(b.comment || '').slice(0, 4000) || null };
+    } else if (step.formId) {
+      const f = this.published<FormBody>('form', step.formId)!;
+      const res = finalize(f, (b.data || {}) as Row, data, this.lookupFor(f));
+      if (!res.ok) throw new HttpError(422, 'invalid', { errors: res.errors });
+      result = res.data;
+      this.sql.run('INSERT INTO records(form_id, version, data, case_id, created_by, created_at) VALUES (?,?,?,?,?,?)', step.formId, f.version, JSON.stringify(result), cs.id, me.id, now());
+    }
+    Object.assign(data, result);
+    this.sql.run("UPDATE tasks SET status = 'done', done_by = ?, done_at = ?, data = ? WHERE id = ?", me.id, now(), JSON.stringify(result), taskId);
+    this.audit(me, 'task.completed', `case:${cs.id}`, { task: taskId, step: step.id, name: step.name, result });
+    const st: CaseState = { data, status: 'open', outcome: null, current: step.id };
+    proceed(p, step, st, this.io(me, cs.id as number));
+    this.saveCase(cs.id as number, st, p);
+    return { caseId: cs.id as number };
+  }
+
+  // ================================================================ routes
+  private registerRoutes() {
+    const R = this.route.bind(this);
+    const need = (cond: unknown, status = 404, msg = 'not_found') => { if (!cond) throw new HttpError(status, msg); };
+    const lang = () => this.setting('lang') || 'nl';
+
+    // ---------- session
+    R('GET', '/me', (c) => ({
+      user: c.me, company: this.setting('company') || 'Ordovia', lang: lang(),
+      microsoft: { linkedOrg: !!this.setting('ms_tid'), autojoin: this.setting('ms_autojoin') === '1', me: c.me ? !!this.sql.value('SELECT ms_oid FROM people WHERE id = ?', c.me.id) : false },
+      openTasks: c.me ? this.openTasksFor(c.me).length : 0,
+    }), { open: true });
+
+    // ---------- everyone
+    R('GET', '/home', (c) => {
+      const me = c.me!;
+      const startable = this.sql.all<Row>("SELECT id, name, description FROM processes WHERE status = 'active' ORDER BY name").filter(p => {
+        const body = this.published<ProcessBody>('process', p.id as number);
+        return body && (!body.starters.length || me.admin || me.roles.some(r => body.starters.map(s => s.toLowerCase()).includes(r.toLowerCase())));
+      });
+      const mine = this.sql.all('SELECT c.id, c.title, c.status, c.outcome, c.created_at, p.name AS process FROM cases c JOIN processes p ON p.id = c.process_id WHERE c.starter = ? ORDER BY c.id DESC LIMIT 8', me.id);
+      return { tasks: this.openTasksFor(me), startable, mine };
+    });
+
+    R('GET', '/directory', () => ({
+      people: this.people().filter(p => p.active).map(p => ({ id: p.id, name: p.name, department: p.department, roles: p.roles })),
+      departments: this.sql.all('SELECT name, manager FROM departments ORDER BY name'),
+      roles: [...new Set(this.people().flatMap(p => p.roles))].sort(),
+    }));
+
+    R('GET', '/forms/:id', (_c, p) => {
+      const f = this.published<FormBody>('form', Number(p.id));
+      need(f);
+      const meta = this.sql.one<Row>('SELECT id, name, description FROM forms WHERE id = ?', Number(p.id));
+      return { ...meta, ...f };
+    });
+    R('GET', '/forms/:id/options', (_c, p) => {
+      const f = this.published<FormBody>('form', Number(p.id));
+      need(f);
+      const out: Record<string, { id: number; name: string; data: Row }[]> = {};
+      for (const fd of f!.fields) {
+        if (fd.type === 'person') out[fd.key] = this.people().filter(x => x.active && (!fd.role || x.roles.some(r => r.toLowerCase() === fd.role!.toLowerCase()))).map(x => ({ id: x.id, name: x.name, data: { name: x.name, department: x.department } }));
+        if (fd.type === 'record' && fd.recordForm) {
+          const rf = this.published<FormBody>('form', fd.recordForm)?.fields || [];
+          out[fd.key] = this.sql.all<Row>('SELECT id, data FROM records WHERE form_id = ? ORDER BY id DESC LIMIT 1000', fd.recordForm).map(r => { const d = parse<Row>(r.data, {}); return { id: r.id as number, name: recordLabel(rf, d, r.id as number), data: d }; });
+        }
+      }
+      return out;
+    });
+
+    R('GET', '/processes/:id/start', (c, p) => {
+      const pr = this.sql.one<Row>("SELECT id, name, description FROM processes WHERE id = ? AND status = 'active'", Number(p.id));
+      need(pr);
+      const body = this.published<ProcessBody>('process', Number(p.id))!;
+      const form = body.startForm ? { id: body.startForm, ...this.published<FormBody>('form', body.startForm) } : null;
+      return { ...pr, purpose: body.purpose, form, firstStep: body.steps[0]?.name };
+    });
+    R('POST', '/processes/:id/start', async (c, p) => {
+      const b = await c.body();
+      const { caseId } = this.sql.tx(() => this.startCase(c.me!, Number(p.id), (b.data || {}) as Row));
+      const next = this.openTasksFor(c.me!).find(t => t.case_id === caseId);
+      return { caseId, taskId: next?.id ?? null };
+    });
+
+    R('GET', '/tasks/:id', (c, p) => {
+      const t = this.sql.one<Row>('SELECT t.*, pe.name AS done_by_name FROM tasks t LEFT JOIN people pe ON pe.id = t.done_by WHERE t.id = ?', Number(p.id));
+      need(t);
+      const cs = this.sql.one<Row>('SELECT * FROM cases WHERE id = ?', t!.case_id)!;
+      if (!this.canSeeCase(c.me!, cs)) throw new HttpError(403, 'not_yours');
+      const proc = this.published<ProcessBody>('process', cs.process_id as number, cs.version as number)!;
+      const step = proc.steps.find(s => s.id === t!.step_id);
+      const data = parse<Row>(cs.data, {});
+      const form = step?.formId ? { id: step.formId, ...this.published<FormBody>('form', step.formId) } : null;
+      return {
+        task: { ...t, assignee: this.assigneeLabel(parse(t!.assignee, { kind: 'starter' }), lang()), data: parse(t!.data, null) },
+        case: { id: cs.id, title: cs.title, status: cs.status, data },
+        step: step ? { name: step.name, type: step.type, instructions: step.instructions || '' } : null,
+        form,
+        canComplete: t!.status === 'open' && this.matches(c.me!, parse(t!.assignee, { kind: 'starter' }), { starter: cs.starter as number, data }),
+        fields: this.caseFields(proc),
+        history: this.caseHistory(cs.id as number),
+      };
+    });
+    R('POST', '/tasks/:id/complete', async (c, p) => {
+      const b = await c.body();
+      const { caseId } = this.sql.tx(() => this.completeTask(c.me!, Number(p.id), b));
+      const next = this.openTasksFor(c.me!).find(t => t.case_id === caseId);
+      return { caseId, taskId: next?.id ?? null };
+    });
+
+    R('GET', '/cases', (c) => {
+      const scope = c.url.searchParams.get('scope') || 'mine';
+      const status = c.url.searchParams.get('status');
+      const rows = this.sql.all<Row>(`SELECT c.id, c.title, c.status, c.outcome, c.created_at, c.closed_at, c.starter, c.data, p.name AS process, pe.name AS starter_name
+        FROM cases c JOIN processes p ON p.id = c.process_id JOIN people pe ON pe.id = c.starter ${status ? 'WHERE c.status = ?' : ''} ORDER BY c.id DESC LIMIT 500`, ...(status ? [status] : []));
+      const me = c.me!;
+      const visible = scope === 'all' && me.admin ? rows : rows.filter(r => this.canSeeCase(me, r));
+      return visible.map(({ data: _d, ...r }) => r);
+    });
+    R('GET', '/cases/:id', (c, p) => {
+      const cs = this.sql.one<Row>('SELECT c.*, p.name AS process, pe.name AS starter_name FROM cases c JOIN processes p ON p.id = c.process_id JOIN people pe ON pe.id = c.starter WHERE c.id = ?', Number(p.id));
+      need(cs);
+      if (!this.canSeeCase(c.me!, cs!)) throw new HttpError(403, 'not_yours');
+      const proc = this.published<ProcessBody>('process', cs!.process_id as number, cs!.version as number)!;
+      const tasks = this.sql.all<Row>('SELECT t.*, pe.name AS done_by_name FROM tasks t LEFT JOIN people pe ON pe.id = t.done_by WHERE case_id = ? ORDER BY id', cs!.id)
+        .map(t => ({ ...t, assignee: this.assigneeLabel(parse(t.assignee, { kind: 'starter' }), lang()), data: parse(t.data, null), overdue: t.status === 'open' && !!t.due_at && (t.due_at as string) < now() }));
+      return { case: { ...cs, data: parse(cs!.data, {}) }, process: { steps: proc.steps.map(s => ({ id: s.id, name: s.name, type: s.type, routes: s.routes, next: s.next, outcome: s.outcome })) }, fields: this.caseFields(proc), tasks, history: this.caseHistory(cs!.id as number) };
+    });
+
+    // ---------- handbook (everyone): what runs is what is documented
+    R('GET', '/handbook', () => this.sql.all<Row>("SELECT p.id, p.name, p.description, p.version, p.review_at, p.department, pe.name AS owner FROM processes p LEFT JOIN people pe ON pe.id = p.owner WHERE p.status = 'active' ORDER BY p.department, p.name")
+      .map(r => ({ ...r, purpose: this.published<ProcessBody>('process', r.id as number)?.purpose || '' })));
+    R('GET', '/handbook/:id', (_c, p) => {
+      const r = this.sql.one<Row>("SELECT p.id, p.name, p.description, p.version, p.review_at, p.department, p.updated_at, pe.name AS owner FROM processes p LEFT JOIN people pe ON pe.id = p.owner WHERE p.id = ? AND p.status = 'active'", Number(p.id));
+      need(r);
+      const body = this.published<ProcessBody>('process', Number(p.id))!;
+      const formName = (id?: number | null) => (id ? this.sql.value<string>('SELECT name FROM forms WHERE id = ?', id) : null);
+      const published = this.sql.one<Row>("SELECT v.published_at, v.note, pe.name AS by_name FROM versions v LEFT JOIN people pe ON pe.id = v.published_by WHERE def = 'process' AND def_id = ? AND version = ?", Number(p.id), body.version);
+      return { ...r, ...body, published, startFormName: formName(body.startForm), fields: this.caseFields(body),
+        steps: body.steps.map(s => ({ ...s, who: s.type === 'task' || s.type === 'approval' ? this.assigneeLabel(s.assignee, lang()) : null, formName: formName(s.formId) })),
+        stats: this.sql.one("SELECT count(*) AS cases, sum(status = 'open') AS open, round(avg(julianday(closed_at) - julianday(created_at)), 1) AS days FROM cases WHERE process_id = ?", Number(p.id)) };
+    });
+
+    // ---------- registers (records that live on: suppliers, machines …)
+    R('GET', '/registers', () => this.sql.all("SELECT f.id, f.name, f.description, (SELECT count(*) FROM records r WHERE r.form_id = f.id) AS count FROM forms f WHERE f.kind = 'register' AND f.status = 'active' ORDER BY f.name"));
+    R('GET', '/registers/:id', (_c, p) => {
+      const meta = this.sql.one<Row>("SELECT id, name, description FROM forms WHERE id = ? AND kind = 'register' AND status = 'active'", Number(p.id));
+      need(meta);
+      const f = this.published<FormBody>('form', Number(p.id))!;
+      const records = this.sql.all<Row>('SELECT r.id, r.data, r.created_at, r.updated_at, pe.name AS by_name FROM records r LEFT JOIN people pe ON pe.id = r.created_by WHERE form_id = ? ORDER BY r.id DESC', Number(p.id)).map(r => ({ ...r, data: parse(r.data, {}) }));
+      return { ...meta, fields: f.fields, records };
+    });
+    R('POST', '/registers/:id/records', async (c, p) => {
+      const meta = this.sql.one<Row>("SELECT id, name FROM forms WHERE id = ? AND kind = 'register' AND status = 'active'", Number(p.id));
+      need(meta);
+      const f = this.published<FormBody>('form', Number(p.id))!;
+      const res = finalize(f, ((await c.body()).data || {}) as Row, {}, this.lookupFor(f));
+      if (!res.ok) throw new HttpError(422, 'invalid', { errors: res.errors });
+      return this.sql.tx(() => {
+        const id = this.sql.insert('INSERT INTO records(form_id, version, data, created_by, created_at) VALUES (?,?,?,?,?)', f ? Number(p.id) : 0, f.version, JSON.stringify(res.data), c.me!.id, now());
+        this.audit(c.me, 'record.created', `record:${id}`, { register: meta!.name, data: res.data });
+        return { id };
+      });
+    });
+    R('PUT', '/records/:id', async (c, p) => {
+      const r = this.sql.one<Row>('SELECT * FROM records WHERE id = ?', Number(p.id));
+      need(r);
+      if (!c.me!.admin && r!.created_by !== c.me!.id) throw new HttpError(403, 'not_allowed');
+      const f = this.published<FormBody>('form', r!.form_id as number)!;
+      const res = finalize(f, ((await c.body()).data || {}) as Row, {}, this.lookupFor(f));
+      if (!res.ok) throw new HttpError(422, 'invalid', { errors: res.errors });
+      const before = parse<Row>(r!.data, {});
+      const changed = Object.fromEntries(Object.keys(res.data).filter(k => JSON.stringify(before[k]) !== JSON.stringify(res.data[k])).map(k => [k, { from: before[k] ?? null, to: res.data[k] }]));
+      this.sql.tx(() => {
+        this.sql.run('UPDATE records SET data = ?, version = ?, updated_at = ? WHERE id = ?', JSON.stringify(res.data), f.version, now(), r!.id);
+        this.audit(c.me, 'record.changed', `record:${r!.id}`, { changes: changed });
+      });
+      return { ok: true };
+    });
+    R('GET', '/records/:id/history', (_c, p) => this.events('subject = ?', `record:${Number(p.id)}`));
+
+    // ================================================================ building (admin)
+    for (const def of ['form', 'process'] as const) {
+      const table = TABLE[def];
+      R('GET', `/admin/${table}`, () => this.sql.all<Row>(`SELECT d.*, pe.name AS owner_name FROM ${table} d LEFT JOIN people pe ON pe.id = d.owner ORDER BY d.status = 'archived', d.name`).map(r => this.defRow(def, r)), { admin: true });
+      R('GET', `/admin/${table}/:id`, (_c, p) => {
+        const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
+        need(r);
+        const versions = this.sql.all("SELECT v.version, v.note, v.published_at, pe.name AS by_name FROM versions v LEFT JOIN people pe ON pe.id = v.published_by WHERE def = ? AND def_id = ? ORDER BY version DESC", def, Number(p.id));
+        return { ...this.defRow(def, r!), versions, problems: this.problems(def, parse(r!.draft, {})) };
+      }, { admin: true });
+      R('POST', `/admin/${table}`, async (c) => {
+        const b = await c.body();
+        const name = String(b.name || '').trim().slice(0, 120);
+        if (!name) throw new HttpError(422, 'invalid', { errors: { name: 'required' } });
+        const draft = def === 'form' ? { fields: [] } : { purpose: '', scope: '', startForm: null, starters: [], steps: [{ id: 's1', type: 'task', name: lang() === 'nl' ? 'Eerste stap' : 'First step', assignee: { kind: 'starter' } }, { id: 'end', type: 'end', name: lang() === 'nl' ? 'Afgerond' : 'Done', outcome: lang() === 'nl' ? 'Afgerond' : 'Done' }] };
+        return this.sql.tx(() => {
+          const id = this.sql.insert(`INSERT INTO ${table}(name, owner, ${def === 'form' ? 'kind, ' : ''}draft, updated_at) VALUES (?,?,${def === 'form' ? '?,' : ''}?,?)`, name, c.me!.id, ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now());
+          this.audit(c.me, `${def}.created`, `${def}:${id}`, { name });
+          return { id };
+        });
+      }, { admin: true });
+      R('PUT', `/admin/${table}/:id`, async (c, p) => {
+        const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
+        need(r);
+        const b = await c.body();
+        const draft = def === 'form' ? { fields: Array.isArray(b.fields) ? b.fields : [] } : {
+          purpose: String(b.purpose || ''), scope: String(b.scope || ''), startForm: b.startForm ? Number(b.startForm) : null,
+          starters: Array.isArray(b.starters) ? b.starters.map(String) : [], steps: Array.isArray(b.steps) ? b.steps : [] };
+        const review = typeof b.review_at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.review_at) ? b.review_at : null;
+        this.sql.tx(() => {
+          this.sql.run(`UPDATE ${table} SET name = ?, description = ?, owner = ?, department = ?, review_at = ?, ${def === 'form' ? 'kind = ?, ' : ''}draft = ?, updated_at = ? WHERE id = ?`,
+            String(b.name || r!.name).slice(0, 120), String(b.description || ''), b.owner ? Number(b.owner) : null, b.department || null, review,
+            ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now(), r!.id);
+        });
+        return { ok: true, problems: this.problems(def, draft) };
+      }, { admin: true });
+      R('POST', `/admin/${table}/:id/publish`, async (c, p) => {
+        const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
+        need(r);
+        const draft = parse<Row>(r!.draft, {});
+        const problems = this.problems(def, draft);
+        if (problems.length) throw new HttpError(422, 'problems', { problems });
+        const note = String((await c.body()).note || '').slice(0, 500);
+        const version = (r!.version as number) + 1;
+        this.sql.tx(() => {
+          this.sql.run('INSERT INTO versions(def, def_id, version, body, note, published_by, published_at) VALUES (?,?,?,?,?,?,?)', def, r!.id, version, JSON.stringify(draft), note || null, c.me!.id, now());
+          this.sql.run(`UPDATE ${table} SET version = ?, status = 'active', updated_at = ? WHERE id = ?`, version, now(), r!.id);
+          this.audit(c.me, `${def}.published`, `${def}:${r!.id}`, { name: r!.name, version, note });
+        });
+        return { version };
+      }, { admin: true });
+      R('POST', `/admin/${table}/:id/archive`, (c, p) => {
+        const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
+        need(r);
+        this.sql.tx(() => { this.sql.run(`UPDATE ${table} SET status = 'archived', updated_at = ? WHERE id = ?`, now(), r!.id); this.audit(c.me, `${def}.archived`, `${def}:${r!.id}`, { name: r!.name }); });
+        return { ok: true };
+      }, { admin: true });
+    }
+
+    // ---------- organisation
+    R('GET', '/admin/people', () => ({ people: this.people().map(p => ({ ...p, microsoft: !!this.sql.value('SELECT ms_oid FROM people WHERE id = ?', p.id) })), departments: this.sql.all('SELECT name, manager FROM departments ORDER BY name') }), { admin: true });
+    R('POST', '/admin/people', async (c) => this.savePerson(c.me!, null, await c.body()), { admin: true });
+    R('PUT', '/admin/people/:id', async (c, p) => this.savePerson(c.me!, Number(p.id), await c.body()), { admin: true });
+    R('PUT', '/admin/departments', async (c) => {
+      const list = ((await c.body()).departments || []) as { name: string; manager: number | null }[];
+      this.sql.tx(() => {
+        this.sql.run('DELETE FROM departments');
+        for (const d of list) if (String(d.name || '').trim()) this.sql.run('INSERT OR REPLACE INTO departments(name, manager) VALUES (?,?)', String(d.name).trim().slice(0, 80), d.manager || null);
+        this.audit(c.me, 'org.departments', 'org', { departments: list });
+      });
+      return { ok: true };
+    }, { admin: true });
+    R('GET', '/admin/settings', () => ({ company: this.setting('company'), lang: lang(), ms_tid: this.setting('ms_tid'), ms_autojoin: this.setting('ms_autojoin') === '1' }), { admin: true });
+    R('PUT', '/admin/settings', async (c) => {
+      const b = await c.body();
+      this.sql.tx(() => {
+        if (typeof b.company === 'string' && b.company.trim()) this.setSetting('company', b.company.trim().slice(0, 80));
+        if (b.lang === 'nl' || b.lang === 'en') this.setSetting('lang', b.lang);
+        if (typeof b.ms_autojoin === 'boolean') this.setSetting('ms_autojoin', b.ms_autojoin ? '1' : '0');
+        if (b.ms_unlink === true) this.setSetting('ms_tid', null);
+        this.audit(c.me, 'settings.changed', 'settings', { company: b.company, lang: b.lang, ms_autojoin: b.ms_autojoin, ms_unlink: b.ms_unlink });
+      });
+      return { ok: true, company: this.setting('company'), ms_tid: this.setting('ms_tid') };
+    }, { admin: true });
+
+    // ---------- assurance: audit trail, review dates, health
+    R('GET', '/admin/audit', (c) => {
+      const before = Number(c.url.searchParams.get('before')) || 1e15;
+      const kind = c.url.searchParams.get('kind');
+      const rows = this.sql.all<Row>(`SELECT * FROM events WHERE id < ? ${kind ? 'AND kind LIKE ?' : ''} ORDER BY id DESC LIMIT 200`, before, ...(kind ? [kind + '%'] : []));
+      return rows.map(r => ({ ...r, data: parse(r.data, {}) }));
+    }, { admin: true });
+    R('GET', '/admin/audit/verify', () => {
+      const evs = this.events();
+      return { ...verifyChain(evs), total: evs.length, last: evs.at(-1)?.hash ?? GENESIS, at: now() };
+    }, { admin: true });
+    R('GET', '/admin/audit/export', () => {
+      const q = (v: unknown) => { const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      const evs = this.events();
+      const csv = ['id,at,actor,actor_name,kind,subject,data,prev,hash', ...evs.map(e => [e.id, e.at, e.actor, e.actor_name, e.kind, e.subject, e.data, e.prev, e.hash].map(q).join(','))].join('\n');
+      return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="audit-trail-${now().slice(0, 10)}.csv"`, 'cache-control': 'no-store' } });
+    }, { admin: true });
+    R('GET', '/admin/assurance', () => {
+      const today = now().slice(0, 10);
+      const soon = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
+      const due = (table: string) => this.sql.all(`SELECT d.id, d.name, d.review_at, pe.name AS owner FROM ${table} d LEFT JOIN people pe ON pe.id = d.owner WHERE d.status = 'active' AND (d.review_at IS NULL OR d.review_at <= ?) ORDER BY d.review_at`, soon);
+      return {
+        today,
+        reviews: { processes: due('processes'), forms: due('forms') },
+        noOwner: this.sql.all("SELECT 'process' AS def, id, name FROM processes WHERE status = 'active' AND owner IS NULL UNION ALL SELECT 'form', id, name FROM forms WHERE status = 'active' AND owner IS NULL"),
+        overdue: this.sql.all("SELECT t.id, t.name, t.due_at, c.title, c.id AS case_id FROM tasks t JOIN cases c ON c.id = t.case_id WHERE t.status = 'open' AND t.due_at < ? ORDER BY t.due_at", now()),
+        stuck: this.sql.all("SELECT id, title FROM cases WHERE status = 'stuck'"),
+        counts: this.sql.one("SELECT (SELECT count(*) FROM cases) AS cases, (SELECT count(*) FROM cases WHERE status = 'open') AS open, (SELECT count(*) FROM events) AS events, (SELECT count(*) FROM processes WHERE status = 'active') AS processes"),
+      };
+    }, { admin: true });
+  }
+
+  private problems(def: 'form' | 'process', draft: Row): string[] {
+    if (def === 'form') return formProblems(draft as unknown as FormBody);
+    const forms = this.sql.all<Row>('SELECT id, status, version FROM forms').map(f => ({ id: f.id as number, status: f.status as string, fields: this.published<FormBody>('form', f.id as number)?.fields || [] }));
+    return processProblems(draft as unknown as ProcessBody, forms);
+  }
+
+  private async savePerson(me: Me, id: number | null, b: Row) {
+    const name = String(b.name || '').trim().slice(0, 120), email = String(b.email || '').trim().toLowerCase();
+    if (!name || !validEmail(email)) throw new HttpError(422, 'invalid', { errors: { ...(name ? {} : { name: 'required' }), ...(validEmail(email) ? {} : { email: 'email' }) } });
+    if (this.sql.value('SELECT id FROM people WHERE email = ? AND id != ?', email, id ?? 0)) throw new HttpError(422, 'invalid', { errors: { email: 'taken' } });
+    if (id === me.id && (!b.admin || b.active === false)) throw new HttpError(422, 'invalid', { errors: { admin: 'self' } });
+    const pw = typeof b.password === 'string' && b.password ? (b.password.length < 10 ? null : await hashPassword(b.password)) : undefined;
+    if (pw === null) throw new HttpError(422, 'invalid', { errors: { password: 'minlen:10' } });
+    const roles = (Array.isArray(b.roles) ? b.roles : []).map((r: unknown) => String(r).trim()).filter(Boolean).slice(0, 20);
+    const before = id ? this.sql.one<Row>('SELECT email FROM people WHERE id = ?', id) : null;
+    const pid = this.sql.tx(() => {
+      let pid = id;
+      if (pid) this.sql.run(`UPDATE people SET name = ?, email = ?, department = ?, roles = ?, admin = ?, active = ?${pw ? ', pw_hash = ?' : ''} WHERE id = ?`, name, email, b.department || null, JSON.stringify(roles), b.admin ? 1 : 0, b.active === false ? 0 : 1, ...(pw ? [pw] : []), pid);
+      else pid = this.sql.insert('INSERT INTO people(name, email, pw_hash, department, roles, admin, created_at) VALUES (?,?,?,?,?,?,?)', name, email, pw ?? null, b.department || null, JSON.stringify(roles), b.admin ? 1 : 0, now());
+      if (pw || b.active === false) this.sql.run('DELETE FROM sessions WHERE person_id = ? AND person_id != ?', pid, me.id);
+      this.audit(me, id ? 'person.changed' : 'person.added', `person:${pid}`, { name, email, department: b.department || null, roles, admin: !!b.admin, active: b.active !== false, password_set: !!pw });
+      return pid;
+    });
+    return { id: pid, email, previousEmail: before?.email ?? null };
+  }
+
+  /** Labels of every field a case can hold (request form + step forms), for readable summaries. */
+  caseFields(p: ProcessBody): { key: string; label: string; type: string }[] {
+    const ids = [p.startForm, ...p.steps.map(s => s.formId)].filter((x): x is number => !!x);
+    const out: { key: string; label: string; type: string }[] = [];
+    for (const id of [...new Set(ids)]) for (const f of this.published<FormBody>('form', id)?.fields || []) if (f.type !== 'section' && !out.some(o => o.key === f.key)) out.push({ key: f.key, label: f.label, type: f.type });
+    return out;
+  }
+  caseHistory(caseId: number) { return this.events('subject = ?', `case:${caseId}`).map(e => ({ id: e.id, at: e.at, actor_name: e.actor_name, kind: e.kind, data: e.data })); }
+}
+
+export function recordLabel(fields: Field[], data: Row, id: number): string {
+  const f = fields.find(x => ['text', 'choice'].includes(x.type));
+  return f && data[f.key] != null && data[f.key] !== '' ? String(data[f.key]) : `#${id}`;
+}
+export type { Me };
+export { KEY_RE };

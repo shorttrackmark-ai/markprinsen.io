@@ -1,0 +1,50 @@
+// The database of one company. Migrations are numbered and only ever added, never changed.
+export const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+  CREATE TABLE people (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE, pw_hash TEXT,
+    department TEXT, roles TEXT NOT NULL DEFAULT '[]', admin INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+    ms_tid TEXT, ms_oid TEXT, created_at TEXT NOT NULL);
+  CREATE TABLE departments (name TEXT PRIMARY KEY COLLATE NOCASE, manager INTEGER REFERENCES people(id));
+  CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, person_id INTEGER NOT NULL, expires_at TEXT NOT NULL);
+
+  -- Definitions: the draft is edited; publishing copies it into versions and bumps the version number.
+  CREATE TABLE forms (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', owner INTEGER, department TEXT,
+    status TEXT NOT NULL DEFAULT 'draft', version INTEGER NOT NULL DEFAULT 0, review_at TEXT,
+    kind TEXT NOT NULL DEFAULT 'step', draft TEXT NOT NULL DEFAULT '{"fields":[]}', updated_at TEXT NOT NULL);
+  CREATE TABLE processes (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', owner INTEGER, department TEXT,
+    status TEXT NOT NULL DEFAULT 'draft', version INTEGER NOT NULL DEFAULT 0, review_at TEXT,
+    draft TEXT NOT NULL, updated_at TEXT NOT NULL);
+  CREATE TABLE versions (
+    def TEXT NOT NULL, def_id INTEGER NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL,
+    note TEXT, published_by INTEGER, published_at TEXT NOT NULL, PRIMARY KEY (def, def_id, version));
+
+  -- Runtime
+  CREATE TABLE cases (
+    id INTEGER PRIMARY KEY, process_id INTEGER NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open', outcome TEXT, current TEXT, data TEXT NOT NULL DEFAULT '{}',
+    starter INTEGER NOT NULL, created_at TEXT NOT NULL, closed_at TEXT);
+  CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES cases(id), step_id TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL,
+    assignee TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', due_at TEXT, overdue_logged INTEGER NOT NULL DEFAULT 0,
+    done_by INTEGER, done_at TEXT, data TEXT, created_at TEXT NOT NULL);
+  CREATE TABLE records (
+    id INTEGER PRIMARY KEY, form_id INTEGER NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL,
+    case_id INTEGER, created_by INTEGER, created_at TEXT NOT NULL, updated_at TEXT);
+
+  -- The audit trail: append-only and hash-chained (see shared/audit.ts).
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor INTEGER, actor_name TEXT, kind TEXT NOT NULL, subject TEXT NOT NULL,
+    data TEXT NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL);
+  CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'the audit trail cannot be changed'); END;
+  CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'the audit trail cannot be changed'); END;
+
+  CREATE INDEX ix_tasks_open ON tasks(status, case_id);
+  CREATE INDEX ix_cases_starter ON cases(starter);
+  CREATE INDEX ix_records_form ON records(form_id);
+  CREATE INDEX ix_events_subject ON events(subject);
+  `,
+];

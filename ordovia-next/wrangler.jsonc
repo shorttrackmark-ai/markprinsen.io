@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ordovia-next",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // The Svelte app (built into ./dist) is served as static files; /api/* goes to the Worker.
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  // Every company gets its own SQLite database inside a Durable Object. Cloudflare creates them on first use:
+  // no database ids to configure. In production they live in the EU jurisdiction (see worker/tenancy.ts).
+  "durable_objects": { "bindings": [
+    { "name": "TENANT", "class_name": "TenantDO" },
+    { "name": "DIRECTORY", "class_name": "DirectoryDO" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TenantDO", "DirectoryDO"] }],
+  "vars": {
+    // "eu" in production. "local" for wrangler dev (the local runtime has no jurisdictions).
+    "DATA_REGION": "eu"
+    // Microsoft sign-in: set MS_CLIENT_ID as a var and MS_CLIENT_SECRET with `wrangler secret put MS_CLIENT_SECRET`.
+  },
+  "triggers": { "crons": ["*/15 * * * *"] }
+}
