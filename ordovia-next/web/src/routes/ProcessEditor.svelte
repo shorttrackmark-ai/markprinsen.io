@@ -1,25 +1,43 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Plus, ArrowUp, ArrowDown, Trash2, UserCheck, CheckCheck, Zap, Flag, X, Database } from 'lucide-svelte';
+  import { Plus, Trash2, UserCheck, CheckCheck, Zap, Flag, X, Database, Save, Rocket, CircleAlert, CircleCheck, ArrowLeft, Settings, Archive } from 'lucide-svelte';
   import type { Step, StepType, Assignee } from '$shared/model';
   import { processProblems, formProblems } from '$shared/logic';
-  import { allFolders } from '../lib/folders';
   import { api, ApiError } from '../lib/api';
   import { toast, rev } from '../lib/state.svelte';
   import { t } from '../lib/i18n.svelte';
-  import DefShell from '../lib/ui/DefShell.svelte';
+  import { describeCond } from '../lib/describe';
+  import DefMeta from '../lib/ui/DefMeta.svelte';
+  import Dialog from '../lib/ui/Dialog.svelte';
+  import Status from '../lib/ui/Status.svelte';
+  import KindBadge from '../lib/ui/KindBadge.svelte';
   import RuleEditor from '../lib/ui/RuleEditor.svelte';
-  import FlowDiagram from '../lib/ui/FlowDiagram.svelte';
   import FieldsEditor from '../lib/ui/FieldsEditor.svelte';
+  import ProcessCanvas, { type EdgeRef } from '../lib/ui/ProcessCanvas.svelte';
 
   let { params }: { params: { id: string } } = $props();
   let def = $state<any>(null), dir = $state<any>({ people: [], departments: [], roles: [] }), forms = $state<any[]>([]);
-  let sel = $state<string | null>(null), saving = $state(false), saved = $state('');
-  const snapshot = () => JSON.stringify(def && { n: def.name, d: def.description, o: def.owner, dep: def.department, r: def.review_at, fo: def.folder, tg: def.tags, p: def.purpose, s: def.scope, f: def.startForm, st: def.starters, steps: def.steps, of: ownedUsed().map(f => [f.id, f.fields]) });
-  let folders = $state<string[]>([]);
+  let sel = $state<string | null>(null), edge = $state<EdgeRef | null>(null), settings = $state(false), saving = $state(false), saved = $state('');
+  let publishOpen = $state(false), note = $state(''), probOpen = $state(false);
+  const snapshot = () => JSON.stringify(def && { n: def.name, d: def.description, o: def.owner, dep: def.department, u: def.unit, r: def.review_at, fo: def.folder, tg: def.tags, p: def.purpose, s: def.scope, f: def.startForm, st: def.starters, steps: def.steps, of: ownedUsed().map(f => [f.id, f.fields]) });
+
+  const W = 210, ROW = 120;
+  /** Every block gets an explicit arrow ("next") and a place on the canvas; old processes get them from their order. */
+  function normalize(d: any) {
+    const steps: Step[] = d.steps;
+    steps.forEach((s, i) => { if (s.type !== 'end' && (s.next == null)) s.next = steps[i + 1]?.id ?? ''; });
+    if (steps.every(s => s.x != null && s.y != null) || !steps.length) return;
+    const byId = new Map(steps.map(s => [s.id, s])), depth = new Map<string, number>([[steps[0].id, 0]]), q = [steps[0].id];
+    while (q.length) { const id = q.shift()!, s = byId.get(id)!; for (const g of [...(s.routes || []).map(r => r.goto), s.next]) if (g && byId.has(g) && !depth.has(g)) { depth.set(g, depth.get(id)! + 1); q.push(g); } }
+    let extra = Math.max(...depth.values()) + 1;
+    for (const s of steps) if (!depth.has(s.id)) depth.set(s.id, extra++);
+    const rows = new Map<number, Step[]>(); for (const s of steps) { const k = depth.get(s.id)!; rows.set(k, [...(rows.get(k) || []), s]); }
+    const widest = Math.max(...[...rows.values()].map(r => r.length));
+    for (const [k, row] of rows) row.forEach((s, i) => { if (s.x == null || s.y == null) { s.x = 40 + Math.round(((widest - row.length) / 2 + i) * (W + 50)); s.y = 110 + k * ROW; } });
+  }
   const load = async () => {
-    const [fs, ps, d] = await Promise.all([api.get('/admin/forms'), api.get('/admin/processes'), api.get(`/admin/processes/${params.id}`)]);
-    forms = fs; folders = allFolders([...fs, ...ps]); def = d; def.steps ||= []; def.starters ||= []; sel ??= def.steps[0]?.id ?? null; await tick(); saved = snapshot();
+    const [fs, d] = await Promise.all([api.get('/admin/forms'), api.get(`/admin/processes/${params.id}`)]);
+    forms = fs; def = d; def.steps ||= []; def.starters ||= []; normalize(def); sel = null; edge = null; await tick(); saved = snapshot();
   };
   load();
   api.get('/directory').then(d => (dir = d));
@@ -33,7 +51,9 @@
   const stepForms = $derived(forms.filter(f => f.kind === 'step' && !f.owner_process && f.status !== 'archived'));
   const problems = $derived(def ? [...processProblems(def, forms.map(f => ({ id: f.id, status: f.owner_process ? 'active' : f.status, fields: f.fields || [] }))), ...ownedUsed().flatMap(f => formProblems({ kind: 'step', fields: f.fields || [] }).map(p => `${f.name}: ${p}`))] : []);
   const step = $derived(def?.steps.find((s: Step) => s.id === sel) as Step | undefined);
-  const idx = $derived(def ? def.steps.findIndex((s: Step) => s.id === sel) : -1);
+  const edgeFrom = $derived(edge ? (def?.steps.find((s: Step) => s.id === edge!.from) as Step | undefined) : undefined);
+  const edgeRoute = $derived(edgeFrom && edge && edge.route >= 0 ? edgeFrom.routes?.[edge.route] : undefined);
+  const showPanel = $derived(!!(step || edgeFrom || settings));
   const icons = { task: UserCheck, approval: CheckCheck, automation: Zap, register: Database, end: Flag } as const;
   const regField = (id: number | null | undefined) => (forms.find(x => x.id === id)?.fields || []).filter((x: any) => x.type !== 'section' && x.type !== 'calc');
 
@@ -69,19 +89,40 @@
   });
   const personFields = $derived(dataFields.filter(f => f.type === 'person'));
   const label = (k: string) => dataFields.find(f => f.key === k)?.label || k;
+  const nameOf = (id: string | null | undefined) => def.steps.find((x: Step) => x.id === id)?.name || '—';
 
   const newId = () => 's' + Math.random().toString(36).slice(2, 7);
   function addStep(type: StepType) {
-    const s: Step = { id: newId(), type, name: t('b.step.' + type), ...(type === 'register' ? { register: { form: registers[0]?.id ?? null, mode: 'find', match: '', value: '', as: 'item', map: [] } } : {}), ...(type === 'task' || type === 'approval' ? { assignee: { kind: 'starter' } as Assignee } : {}), ...(type === 'end' ? { outcome: t('b.step.end') } : {}) };
-    const at = type === 'end' ? def.steps.length : Math.max(0, def.steps.findLastIndex((x: Step) => x.type !== 'end') + 1);
-    def.steps.splice(idx >= 0 && type !== 'end' ? idx + 1 : at, 0, s); sel = s.id;
+    const s: Step = { id: newId(), type, name: t('b.step.' + type), ...(type === 'end' ? { outcome: t('b.step.end') } : { next: '' }),
+      ...(type === 'register' ? { register: { form: registers[0]?.id ?? null, mode: 'find', match: '', value: '', as: 'item', map: [] } } : {}), ...(type === 'task' || type === 'approval' ? { assignee: { kind: 'starter' } as Assignee } : {}) };
+    const from = step, steps = def.steps as Step[];
+    let x = from?.x ?? 40, y = from ? (from.y ?? 0) + ROW : steps.length ? Math.max(...steps.map(z => z.y ?? 0)) + ROW : 110;
+    while (steps.some(z => Math.abs((z.x ?? 0) - x) < W && Math.abs((z.y ?? 0) - y) < 80)) x += W + 40;
+    s.x = x; s.y = y;
+    if (from && from.type !== 'end' && !from.next && !(from.routes || []).length) from.next = s.id;
+    steps.push(s); sel = s.id; edge = null; settings = false;
   }
-  function move(d: number) { const j = idx + d; if (idx < 0 || j < 0 || j >= def.steps.length) return; [def.steps[idx], def.steps[j]] = [def.steps[j], def.steps[idx]]; }
-  function remove() { const id = sel; def.steps.splice(idx, 1); for (const s of def.steps as Step[]) { s.routes = (s.routes || []).filter(r => r.goto !== id); if (s.next === id) s.next = null; } sel = def.steps[Math.max(0, idx - 1)]?.id ?? null; }
+  function remove() {
+    const id = sel; if (!id) return;
+    def.steps = def.steps.filter((s: Step) => s.id !== id);
+    for (const s of def.steps as Step[]) { s.routes = (s.routes || []).filter(r => r.goto !== id); if (s.next === id) s.next = ''; }
+    sel = null;
+  }
+  const makeStart = () => { const i = def.steps.findIndex((s: Step) => s.id === sel); if (i > 0) { const [s] = def.steps.splice(i, 1); def.steps.unshift(s); } };
+  function removeEdge() {
+    if (!edgeFrom || !edge) return;
+    if (edge.route >= 0) edgeFrom.routes!.splice(edge.route, 1); else edgeFrom.next = '';
+    edge = null;
+  }
+  function addCondArrow() {
+    if (!step) return; const to = def.steps.find((x: Step) => x.id !== step!.id); if (!to) return;
+    step.routes ??= []; step.routes.push({ when: { clauses: [] }, goto: to.id }); edge = { from: step.id, route: step.routes.length - 1 }; sel = null;
+  }
   function setKind(kind: Assignee['kind']) {
     step!.assignee = kind === 'role' ? { kind, role: dir.roles[0] || '' } : kind === 'person' ? { kind, personId: dir.people[0]?.id } : kind === 'field' ? { kind, field: personFields[0]?.key || '' } : ({ kind } as Assignee);
   }
   const toggleStarter = (r: string, on: boolean) => { def.starters = on ? [...def.starters, r] : def.starters.filter((x: string) => x !== r); };
+  const closePanel = () => { sel = null; edge = null; settings = false; };
 
   async function makeForm(setId: (id: number | null) => void, name: string, copyFrom?: number) {
     try {
@@ -96,7 +137,7 @@
     try { for (const f of ownedUsed()) await api.put(`/admin/forms/${f.id}`, f); await api.put(`/admin/processes/${params.id}`, def); saved = snapshot(); toast(t('b.saved')); }
     catch (e) { toast(t('err.' + (e as ApiError).code), 'danger'); } finally { saving = false; }
   }
-  async function publish(note: string) {
+  async function publish() {
     await save();
     try { const r = await api.post(`/admin/processes/${params.id}/publish`, { note }); toast(t('b.published', { v: r.version })); rev.n++; await load(); }
     catch (e) { toast((e as ApiError).problems?.[0] || t('err.server'), 'danger'); }
@@ -121,167 +162,185 @@
   </div>
 {/snippet}
 
-{#if !def}<div class="page"><div class="skeleton" style="height:320px"></div></div>
+{#if !def}<div class="full"><div class="skeleton" style="height:320px;margin:24px"></div></div>
 {:else}
-<DefShell {folders} roles={dir.roles || []} bind:def kind="process" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
-  <div class="card pad stack">
-    <label class="field"><span class="label">{t('b.purpose')}</span><textarea class="input" rows="2" bind:value={def.purpose}></textarea></label>
-    <div class="grid-2">
-      <label class="field"><span class="label">{t('b.scope')}</span><input class="input" bind:value={def.scope} /></label>
-      {@render formBox(def.startForm, (id) => (def.startForm = id), t('fm.ofStart'), t('b.startForm'))}
+<div class="full">
+  <header class="bar">
+    <a class="icon-btn" href="#/handbook" aria-label={t('cv.back')} title={t('br.title')}><ArrowLeft size={18} /></a>
+    <input class="title-input" bind:value={def.name} aria-label={t('b.name')} />
+    <span class="hide-s"><span class="meta"><KindBadge kind="class" /><Status kind="def" status={def.status} /><span class="muted tnum">v{def.version}</span>{#if dirty || (def.dirty && def.version)}<span class="badge warn">{t('b.changed')}</span>{/if}</span></span>
+    <span class="spacer"></span>
+    <div class="probwrap">
+      <button class="btn ghost sm" class:warnb={problems.length} onclick={() => (probOpen = !probOpen)}>{#if problems.length}<CircleAlert size={15} />{problems.length}<span class="hide-s"> {t('cv.problems')}</span>{:else}<CircleCheck size={15} /><span class="hide-s"> {t('b.ready')}</span>{/if}</button>
+      {#if probOpen && problems.length}<div class="pop"><ul>{#each problems as p}<li>{p}</li>{/each}</ul></div>{/if}
     </div>
-    <div class="field"><span class="label">{t('b.starters')}</span>
-      <div class="choices">{#each dir.roles as r}<label class="choice"><input type="checkbox" checked={def.starters.includes(r)} onchange={(e) => toggleStarter(r, e.currentTarget.checked)} />{r}</label>{/each}</div>
-      <span class="help">{def.starters.length ? def.starters.join(', ') : t('b.everyone')}</span></div>
-  </div>
+    <button class="icon-btn" onclick={() => { sel = null; edge = null; settings = !settings; }} aria-label={t('cv.settings')} title={t('cv.settings')}><Settings size={18} /></button>
+    <button class="btn sm" onclick={save} disabled={saving}><Save size={15} /><span class="hide-s">{t('b.save')}</span></button>
+    <button class="btn primary sm" onclick={() => { note = ''; publishOpen = true; }} disabled={saving || problems.length > 0}><Rocket size={15} /><span class="hide-s">{t('b.publish')}</span></button>
+  </header>
 
-  <div class="builder">
-    <div class="card steps">
-      <div class="shead"><h3>{t('b.steps')}</h3></div>
-      <ol class="slist">
-        {#each def.steps as s, i (s.id)}
-          {@const Icon = icons[s.type as StepType]}
-          <li><button class="sitem {s.type}" class:on={s.id === sel} onclick={() => (sel = s.id)}>
-            <span class="n">{s.type === 'end' ? '' : i + 1}</span><Icon size={15} /><span class="main"><span class="title">{s.name}</span>
-            <span class="sub">{t('b.step.' + s.type)}{s.routes?.length ? ' · ' + s.routes.length + ' ⑂' : ''}{s.dueDays ? ' · ' + s.dueDays + 'd' : ''}</span></span></button></li>
-        {/each}
-      </ol>
-      <div class="add">
+  <div class="work">
+    <div class="stage">
+      <div class="palette" role="toolbar" aria-label={t('cv.add')}>
         {#each ['task', 'approval', 'automation', 'register', 'end'] as ty}
           {@const Icon = icons[ty as StepType]}
-          <button class="btn sm" onclick={() => addStep(ty as StepType)}><Plus size={13} /><Icon size={14} />{t('b.step.' + ty)}</button>
+          <button class="btn sm" onclick={() => addStep(ty as StepType)} title={t('cv.add')}><Plus size={13} /><Icon size={14} /><span class="hide-s">{t('b.step.' + ty)}</span></button>
         {/each}
       </div>
+      {#if def.steps.length < 2}<p class="hint small muted">{t('cv.hint')}</p>{/if}
+      <ProcessCanvas bind:steps={def.steps} {sel} {edge} onselect={(id) => { sel = id; if (id) settings = false; }} onedge={(e) => { edge = e; if (e) settings = false; }} fieldLabel={label} />
     </div>
 
-    <div class="card pad props">
+    <aside class="panel" class:open={showPanel}>
+      <div class="phead"><button class="icon-btn" onclick={closePanel} aria-label={t('close')}><X size={18} /></button></div>
       {#if step}
-        <div class="row"><h3 class="spacer">{t('b.step.' + step.type)}</h3>
-          <button class="icon-btn" onclick={() => move(-1)} aria-label="Up"><ArrowUp size={16} /></button><button class="icon-btn" onclick={() => move(1)} aria-label="Down"><ArrowDown size={16} /></button>
-          <button class="icon-btn" onclick={remove} aria-label={t('b.step.delete')}><Trash2 size={16} /></button></div>
-        <label class="field"><span class="label">{t('b.step.name')}</span><input class="input" bind:value={step.name} /></label>
+        <div class="pbody">
+          <div class="row"><h3 class="spacer">{t('b.step.' + step.type)}</h3>
+            {#if def.steps[0]?.id !== step.id}<button class="btn ghost sm" onclick={makeStart}>{t('cv.makeStart')}</button>{/if}
+            <button class="icon-btn" onclick={remove} aria-label={t('b.step.delete')} title={t('b.step.delete')}><Trash2 size={16} /></button></div>
+          <label class="field"><span class="label">{t('b.step.name')}</span><input class="input" bind:value={step.name} /></label>
 
-        {#if step.type === 'task' || step.type === 'approval'}
-          <div class="field"><span class="label">{t('b.step.who')}</span>
-            <select class="input" value={step.assignee?.kind || 'starter'} onchange={(e) => setKind(e.currentTarget.value as Assignee['kind'])}>
-              {#each ['starter', 'manager', 'role', 'person', 'field'] as k}<option value={k}>{t('b.who.' + k)}</option>{/each}</select>
-            {#if step.assignee?.kind === 'role'}
-              <input class="input" list="roles" bind:value={step.assignee.role} /><datalist id="roles">{#each dir.roles as r}<option value={r}></option>{/each}</datalist>
-            {:else if step.assignee?.kind === 'person'}
-              <select class="input" bind:value={step.assignee.personId}>{#each dir.people as p}<option value={p.id}>{p.name}</option>{/each}</select>
-            {:else if step.assignee?.kind === 'field'}
-              <select class="input" bind:value={step.assignee.field}>{#each personFields as f}<option value={f.key}>{f.label}</option>{/each}</select>
-            {/if}
-          </div>
-          <div class="grid-2">
-            {#if step.type === 'task'}
-              {@render formBox(step.formId ?? null, (id) => (step!.formId = id), t('b.step.form'), step.name)}
-            {/if}
+          {#if step.type === 'task' || step.type === 'approval'}
+            <div class="field"><span class="label">{t('b.step.who')}</span>
+              <select class="input" value={step.assignee?.kind || 'starter'} onchange={(e) => setKind(e.currentTarget.value as Assignee['kind'])}>
+                {#each ['starter', 'manager', 'role', 'person', 'field'] as k}<option value={k}>{t('b.who.' + k)}</option>{/each}</select>
+              {#if step.assignee?.kind === 'role'}
+                <input class="input" list="roles" bind:value={step.assignee.role} /><datalist id="roles">{#each dir.roles as r}<option value={r}></option>{/each}</datalist>
+              {:else if step.assignee?.kind === 'person'}
+                <select class="input" bind:value={step.assignee.personId}>{#each dir.people as p}<option value={p.id}>{p.name}</option>{/each}</select>
+              {:else if step.assignee?.kind === 'field'}
+                <select class="input" bind:value={step.assignee.field}>{#each personFields as f}<option value={f.key}>{f.label}</option>{/each}</select>
+              {/if}
+            </div>
+            {#if step.type === 'task'}{@render formBox(step.formId ?? null, (id) => (step!.formId = id), t('b.step.form'), step.name)}{/if}
             <label class="field"><span class="label">{t('b.step.due')}</span><input class="input" type="number" min="0" value={step.dueDays ?? ''} oninput={(e) => (step!.dueDays = e.currentTarget.value === '' ? null : Number(e.currentTarget.value))} /></label>
-          </div>
-        {/if}
+          {/if}
 
-        {#if step.type === 'register' && step.register}
-          {@const r = step.register}
-          <div class="field"><span class="label">{t('rs.class')}</span>
-            <select class="input" bind:value={r.form} onchange={() => { r.match = ''; r.map = []; }}><option value={null}>—</option>{#each registers as x}<option value={x.id}>{x.name}</option>{/each}</select></div>
-          <div class="field"><span class="label">{t('rs.what')}</span>
-            <div class="choices">{#each ['find', 'create', 'update'] as m}<label class="choice"><input type="radio" bind:group={r.mode} value={m} />{t('rs.' + m)}</label>{/each}</div>
-            <span class="help">{t('rs.' + r.mode + 'Help')}</span></div>
-          <datalist id="dk">{#each dataFields as d}<option value={d.key}>{d.label}</option>{/each}</datalist>
-          {#if r.mode === 'find'}
-            <div class="grid-2">
+          {#if step.type === 'register' && step.register}
+            {@const r = step.register}
+            <div class="field"><span class="label">{t('rs.class')}</span>
+              <select class="input" bind:value={r.form} onchange={() => { r.match = ''; r.map = []; }}><option value={null}>—</option>{#each registers as x}<option value={x.id}>{x.name}</option>{/each}</select></div>
+            <div class="field"><span class="label">{t('rs.what')}</span>
+              <div class="choices">{#each ['find', 'create', 'update'] as m}<label class="choice"><input type="radio" bind:group={r.mode} value={m} />{t('rs.' + m)}</label>{/each}</div>
+              <span class="help">{t('rs.' + r.mode + 'Help')}</span></div>
+            <datalist id="dk">{#each dataFields as d}<option value={d.key}>{d.label}</option>{/each}</datalist>
+            {#if r.mode === 'find'}
               <label class="field"><span class="label">{t('rs.matchField')}</span><select class="input" bind:value={r.match}><option value="">—</option><option value="@id">{t('rs.byItem')}</option>{#each regField(r.form) as x}<option value={x.key}>{x.label}</option>{/each}</select></label>
               <label class="field"><span class="label">{t('rs.equals')}</span><input class="input mono" list="dk" bind:value={r.value} placeholder="company" /></label>
+            {/if}
+            {#if r.mode === 'update'}
+              <label class="field"><span class="label">{t('rs.target')}</span><input class="input mono" list="dk" bind:value={r.target} placeholder="supplier" /><span class="help">{t('rs.targetHelp')}</span></label>
+            {/if}
+            {#if r.mode !== 'find'}
+              <div class="field"><span class="label">{t('rs.fill')}</span>
+                {#each r.map || [] as m, i}
+                  <div class="setrow"><select class="input" bind:value={m.field}><option value="">—</option>{#each regField(r.form) as x}<option value={x.key}>{x.label}</option>{/each}</select><span class="muted">=</span><input class="input mono" list="dk" bind:value={m.value} placeholder="total" />
+                    <button class="icon-btn" onclick={() => r.map!.splice(i, 1)} aria-label={t('delete')}><X size={15} /></button></div>
+                {/each}
+                <button class="btn sm" onclick={() => { r.map ??= []; r.map.push({ field: '', value: '' }); }}><Plus size={13} />{t('rs.addField')}</button>
+                <span class="help">{t('rs.valueHelp')}</span></div>
+            {/if}
+            <label class="field"><span class="label">{t('rs.as')}</span><input class="input mono" bind:value={r.as} /><span class="help">{t('rs.asHelp', { n: r.as || 'item' })}</span></label>
+          {/if}
+
+          {#if step.type === 'automation'}
+            <div class="field"><span class="label">{t('b.step.set')}</span>
+              {#each step.set || [] as a, i}
+                <div class="setrow"><input class="input mono" bind:value={a.key} placeholder="name" /><span class="muted">=</span><input class="input mono" bind:value={a.formula} placeholder="days * 8" />
+                  <button class="icon-btn" onclick={() => step!.set!.splice(i, 1)} aria-label={t('delete')}><X size={15} /></button></div>
+              {/each}
+              <button class="btn sm" onclick={() => { step!.set ??= []; step!.set.push({ key: '', formula: '' }); }}><Plus size={13} />{t('b.step.set')}</button>
             </div>
           {/if}
-          {#if r.mode === 'update'}
-            <label class="field"><span class="label">{t('rs.target')}</span><input class="input mono" list="dk" bind:value={r.target} placeholder="supplier" /><span class="help">{t('rs.targetHelp')}</span></label>
-          {/if}
-          {#if r.mode !== 'find'}
-            <div class="field"><span class="label">{t('rs.fill')}</span>
-              {#each r.map || [] as m, i}
-                <div class="setrow"><select class="input" bind:value={m.field}><option value="">—</option>{#each regField(r.form) as x}<option value={x.key}>{x.label}</option>{/each}</select><span class="muted">=</span><input class="input mono" list="dk" bind:value={m.value} placeholder="total" />
-                  <button class="icon-btn" onclick={() => r.map!.splice(i, 1)} aria-label={t('delete')}><X size={15} /></button></div>
+
+          {#if step.type === 'end'}
+            <label class="field"><span class="label">{t('b.step.outcome')}</span><input class="input" bind:value={step.outcome} /></label>
+          {:else}
+            <div class="field"><span class="label">{t('cv.arrows')}</span>
+              {#each step.routes || [] as r, i}
+                <button class="arrow-row" onclick={() => { edge = { from: step!.id, route: i }; sel = null; }}><b>{t('b.step.when')}</b> {describeCond(r.when, label) || t('cv.condition')} <span class="muted">→ {nameOf(r.goto)}</span></button>
               {/each}
-              <button class="btn sm" onclick={() => (r.map ??= []).push({ field: '', value: '' })}><Plus size={13} />{t('rs.addField')}</button>
-              <span class="help">{t('rs.valueHelp')}</span></div>
+              <label class="small muted">{step.routes?.length ? t('b.step.otherwise') : t('hb.next')}
+                <select class="input" value={step.next ?? ''} onchange={(e) => (step!.next = e.currentTarget.value)}>
+                  <option value="">{t('cv.nothing')}</option>
+                  {#each def.steps.filter((x: Step) => x.id !== step!.id) as x}<option value={x.id}>{x.name}</option>{/each}</select></label>
+              <button class="btn sm" onclick={addCondArrow} disabled={def.steps.length < 2}><Plus size={13} />{t('cv.addCond')}</button>
+              <span class="help">{t('cv.hint')}</span>
+            </div>
+            <label class="field"><span class="label">{t('b.step.instructions')}</span><textarea class="input" rows="4" bind:value={step.instructions}></textarea></label>
           {/if}
-          <label class="field"><span class="label">{t('rs.as')}</span><input class="input mono" bind:value={r.as} /><span class="help">{t('rs.asHelp', { n: r.as || 'item' })}</span></label>
-        {/if}
-
-        {#if step.type === 'automation'}
-          <div class="field"><span class="label">{t('b.step.set')}</span>
-            {#each step.set || [] as a, i}
-              <div class="setrow"><input class="input mono" bind:value={a.key} placeholder="name" /><span class="muted">=</span><input class="input mono" bind:value={a.formula} placeholder="days * 8" />
-                <button class="icon-btn" onclick={() => step!.set!.splice(i, 1)} aria-label={t('delete')}><X size={15} /></button></div>
-            {/each}
-            <button class="btn sm" onclick={() => (step!.set ??= []).push({ key: '', formula: '' })}><Plus size={13} />{t('b.step.set')}</button>
-          </div>
-        {/if}
-
-        {#if step.type === 'end'}
-          <label class="field"><span class="label">{t('b.step.outcome')}</span><input class="input" bind:value={step.outcome} /></label>
-        {:else}
-          <div class="field"><span class="label">{t('b.step.routes')}</span>
-            {#each step.routes || [] as r, i}
-              <div class="route">
-                <div class="row small"><b>{t('b.step.when')}</b><span class="spacer"></span><button class="icon-btn" onclick={() => step!.routes!.splice(i, 1)} aria-label={t('delete')}><X size={15} /></button></div>
-                <RuleEditor bind:cond={r.when as any} fields={dataFields} />
-                <div class="row small"><span>{t('b.step.then')}</span><select class="input slim" bind:value={r.goto}>{#each def.steps.filter((x: Step) => x.id !== step!.id) as x}<option value={x.id}>{x.name}</option>{/each}</select></div>
-              </div>
-            {/each}
-            <button class="btn sm" onclick={() => (step!.routes ??= []).push({ when: { clauses: [] }, goto: def.steps.find((x: Step) => x.type === 'end')?.id || def.steps[0].id })}><Plus size={13} />{t('b.step.addRoute')}</button>
-          </div>
-          <label class="field"><span class="label">{step.routes?.length ? t('b.step.otherwise') : t('hb.next')}</span>
-            <select class="input" value={step.next ?? ''} onchange={(e) => (step!.next = e.currentTarget.value || null)}>
-              <option value="">{t('b.step.following')}{def.steps[idx + 1] ? ` (${def.steps[idx + 1].name})` : ''}</option>
-              {#each def.steps.filter((x: Step) => x.id !== step!.id) as x}<option value={x.id}>{x.name}</option>{/each}</select></label>
-        {/if}
-
-        {#if step.type !== 'end'}
-          <label class="field"><span class="label">{t('b.step.instructions')}</span><textarea class="input" rows="4" bind:value={step.instructions}></textarea></label>
-        {/if}
+        </div>
+      {:else if edgeFrom}
+        <div class="pbody">
+          <div class="row"><h3 class="spacer">{t('cv.arrow')}</h3><button class="icon-btn" onclick={removeEdge} aria-label={t('cv.delArrow')} title={t('cv.delArrow')}><Trash2 size={16} /></button></div>
+          <div class="small muted">{t('cv.from')} <b>{edgeFrom.name}</b></div>
+          {#if edgeRoute}
+            <div class="field"><span class="label">{t('b.step.when')}</span><RuleEditor bind:cond={edgeRoute.when as any} fields={dataFields} /></div>
+            <label class="field"><span class="label">{t('cv.arrowTo')}</span><select class="input" bind:value={edgeRoute.goto}>{#each def.steps.filter((x: Step) => x.id !== edgeFrom.id) as x}<option value={x.id}>{x.name}</option>{/each}</select></label>
+          {:else}
+            <p class="small muted" style="margin:0">{edgeFrom.routes?.length ? t('cv.otherwiseArrow') : t('hb.next')}</p>
+            <label class="field"><span class="label">{t('cv.arrowTo')}</span><select class="input" bind:value={edgeFrom.next}>{#each def.steps.filter((x: Step) => x.id !== edgeFrom.id) as x}<option value={x.id}>{x.name}</option>{/each}</select></label>
+          {/if}
+        </div>
+      {:else}
+        <div class="pbody">
+          <h3>{t('cv.settings')}</h3>
+          {#if problems.length}<ul class="problems">{#each problems as p}<li>{p}</li>{/each}</ul>{/if}
+          <label class="field"><span class="label">{t('b.purpose')}</span><textarea class="input" rows="2" bind:value={def.purpose}></textarea></label>
+          <label class="field"><span class="label">{t('b.scope')}</span><input class="input" bind:value={def.scope} /></label>
+          {@render formBox(def.startForm, (id) => (def.startForm = id), t('fm.ofStart'), t('b.startForm'))}
+          <div class="field"><span class="label">{t('b.starters')}</span>
+            <div class="choices">{#each dir.roles as r}<label class="choice"><input type="checkbox" checked={def.starters.includes(r)} onchange={(e) => toggleStarter(r, e.currentTarget.checked)} />{r}</label>{/each}</div>
+            <span class="help">{def.starters.length ? def.starters.join(', ') : t('b.everyone')}</span></div>
+          <DefMeta bind:def kind="process" people={dir.people} roles={dir.roles || []} />
+          <div class="field"><span class="label">{t('dp.title')}</span><p class="small muted" style="margin:0">{t('dp.lead')}</p>
+            {#if dataRows.length}
+              <table class="table dp"><tbody>{#each dataRows as r (r.key)}<tr><td><b>{r.label}</b></td><td class="muted"><code>{r.key}</code></td><td class="muted small">{r.from}</td></tr>{/each}</tbody></table>
+            {:else}<span class="muted small">{t('dp.none')}</span>{/if}</div>
+          {#if def.status === 'active'}<button class="btn ghost sm" onclick={archive}><Archive size={15} />{t('b.archive')}</button>{/if}
+        </div>
       {/if}
-    </div>
+    </aside>
   </div>
+</div>
 
-  {#if editing}
-    <div class="card pad stack formcard">
-      <div class="row"><h3 class="spacer">{editForm === def.startForm ? t('fm.ofStart') : t('fm.of', { n: def.steps.find((s: Step) => s.formId === editForm)?.name || '' })}</h3><button class="btn ghost sm" onclick={() => (editForm = null)}>{t('fm.close')}</button></div>
-      <FieldsEditor bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} />
-    </div>
-  {/if}
+<Dialog bind:open={() => editForm != null && !!editing, (v) => { if (!v) editForm = null; }} title={editing ? (editForm === def.startForm ? t('fm.ofStart') : t('fm.of', { n: def.steps.find((s: Step) => s.formId === editForm)?.name || '' })) : ''} wide>
+  {#if editing}<FieldsEditor bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} />{/if}
+</Dialog>
 
-  <div class="card pad stack" style="--gap:8px"><span class="eyebrow">{t('dp.title')}</span><p class="small muted" style="margin:0">{t('dp.lead')}</p>
-    {#if dataRows.length}
-      <table class="table dp"><tbody>
-        {#each dataRows as r (r.key)}<tr><td><b>{r.label}</b></td><td class="muted"><code>{r.key}</code></td><td class="hide-s">{r.type ? t('ft.' + r.type) : ''}</td><td class="muted small">{r.from}</td></tr>{/each}
-      </tbody></table>
-    {:else}<span class="muted small">{t('dp.none')}</span>{/if}
-  </div>
-
-  <div class="card pad stack" style="--gap:10px"><span class="eyebrow">{t('b.diagram')}</span>
-    <FlowDiagram steps={def.steps} selected={sel} onselect={(id) => (sel = id)} fieldLabel={label} /></div>
-</DefShell>
+<Dialog bind:open={publishOpen} title={t('b.publish')}>
+  <form class="stack" onsubmit={async (e) => { e.preventDefault(); await publish(); publishOpen = false; }}>
+    <label class="field"><span class="label">{t('b.note')}</span><textarea class="input" bind:value={note} rows="3"></textarea></label>
+    <div class="row"><button class="btn primary"><Rocket size={15} />{t('b.publish')}</button><button type="button" class="btn ghost" onclick={() => (publishOpen = false)}>{t('cancel')}</button></div>
+  </form>
+</Dialog>
 {/if}
 
 <style>
-  .builder { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
-  .shead { padding: 14px 16px 8px; }
-  .slist { list-style: none; margin: 0; padding: 0 8px; display: flex; flex-direction: column; gap: 2px; }
-  .sitem { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
-  .sitem:hover { background: var(--surface-2); }
-  .sitem.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
-  .sitem .n { width: 18px; font-size: 12px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
-  .sitem .main { min-width: 0; display: flex; flex-direction: column; }
-  .sitem .title { color: var(--ink); font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sitem .sub { font-size: 12px; }
-  .sitem.end { opacity: .85; }
-  .add { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 16px 16px; border-top: 1px solid var(--line); margin-top: 10px; }
-  .props { display: flex; flex-direction: column; gap: 16px; }
-  .route { border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--surface-2); }
+  .full { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: max(8px, env(safe-area-inset-top)) 14px 8px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+  .title-input { font: 650 1.1rem/1.2 var(--font); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 4px; padding: 4px 8px; min-width: 0; width: min(380px, 40vw); }
+  .title-input:hover { border-color: var(--line); } .title-input:focus { outline: none; border-color: var(--accent); background: var(--bg); }
+  .meta { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+  .probwrap { position: relative; } .warnb { color: var(--warn); }
+  .pop { position: absolute; right: 0; top: 110%; width: min(380px, 86vw); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-lg); padding: 10px 14px; z-index: 5; }
+  .pop ul, .problems { margin: 0; padding-left: 18px; color: var(--warn); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+  .work { flex: 1; min-height: 0; display: flex; }
+  .stage { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .palette { position: absolute; z-index: 4; top: 12px; left: 12px; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-lg); max-width: calc(100% - 24px); }
+  .hint { position: absolute; z-index: 3; top: 64px; left: 14px; max-width: 360px; margin: 0; }
+  .panel { width: 380px; flex: none; background: var(--surface); border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
+  .phead { display: none; justify-content: flex-end; padding: 6px 8px 0; }
+  .pbody { padding: 16px 18px 28px; display: flex; flex-direction: column; gap: 14px; }
+  .arrow-row { text-align: left; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-2); padding: 8px 10px; font: inherit; font-size: 13px; cursor: pointer; color: var(--ink); }
+  .arrow-row:hover { border-color: var(--accent); }
   .slim { width: auto; min-height: 32px; padding: 4px 9px; }
   .setrow { display: grid; grid-template-columns: 1fr auto 1.4fr auto; gap: 6px; align-items: center; }
-  @media (max-width: 760px) { .builder { grid-template-columns: 1fr; } }
+  .dp td { padding: 4px 6px; font-size: 12.5px; }
+  @media (max-width: 760px) {
+    .title-input { width: auto; flex: 1; }
+    .panel { position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 62%; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / .18); z-index: 20; transform: translateY(105%); transition: transform .18s ease; }
+    .panel.open { transform: none; }
+    .phead { display: flex; }
+  }
 </style>

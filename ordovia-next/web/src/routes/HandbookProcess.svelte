@@ -53,7 +53,7 @@
                 {#if s.routes?.length}
                   <ul class="routes small">
                     {#each s.routes as r}<li><span class="muted">{t('hb.then')}</span> {describeCond(r.when, label)} → <b>{nameOf(r.goto)}</b></li>{/each}
-                    <li><span class="muted">{t('hb.otherwise')}</span> → <b>{s.next ? nameOf(s.next) : nameOf(h.steps[i + 1]?.id)}</b></li>
+                    {#if s.next !== ''}<li><span class="muted">{t('hb.otherwise')}</span> → <b>{s.next ? nameOf(s.next) : nameOf(h.steps[i + 1]?.id)}</b></li>{/if}
                   </ul>
                 {/if}
               </div>

@@ -84,8 +84,9 @@ export interface Step {
   set?: { key: string; formula: string }[];   // automation: calculate values
   register?: RegisterAction;    // register: find, create or change an item
   routes?: Route[];             // first matching route wins …
-  next?: string | null;         // … otherwise this step (null/undefined = the following step in the list)
+  next?: string | null;         // … otherwise this step (null/undefined = the following step in the list; '' = nothing follows)
   outcome?: string;             // end: the result, e.g. "Approved"
+  x?: number; y?: number;       // the place of the block on the canvas
 }
 export interface ProcessBody {
   purpose: string;

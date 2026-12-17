@@ -104,6 +104,21 @@ describe('processes', () => {
   });
 });
 
+describe('arrows on the canvas', () => {
+  const p = (steps: Step[]): ProcessBody => ({ purpose: '', scope: '', startForm: null, starters: [], steps });
+  it('an explicit empty next means nothing follows, and that is a problem to fix', () => {
+    const body = p([{ id: 'a', type: 'task', name: 'A', assignee: { kind: 'starter' }, next: '' }, { id: 'e', type: 'end', name: 'End' }]);
+    const out = processProblems(body, []);
+    expect(out.some(x => x.includes('nothing follows'))).toBe(true);
+    body.steps[0].next = 'e';
+    expect(processProblems(body, [])).toEqual([]);
+  });
+  it('without an explicit next a step still goes to the following one (older processes)', () => {
+    const body = p([{ id: 'a', type: 'task', name: 'A', assignee: { kind: 'starter' } }, { id: 'e', type: 'end', name: 'End' }]);
+    expect(processProblems(body, [])).toEqual([]);
+  });
+});
+
 describe('register steps', () => {
   const supplier = { id: 5, status: 'active', kind: 'register', fields: [{ key: 'name', label: 'Name', type: 'text' as const }, { key: 'approved', label: 'Approved', type: 'yesno' as const }] };
   const mk = (register: any): ProcessBody => ({ purpose: '', scope: '', startForm: 1, starters: [], steps: [

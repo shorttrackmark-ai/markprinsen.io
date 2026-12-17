@@ -149,7 +149,7 @@ export function formProblems(form: FormBody): string[] {
 // ---------------------------------------------------------------- processes
 /** The step that follows `step` when no route matches. */
 export function fallthrough(p: ProcessBody, step: Step): Step | null {
-  if (step.type === 'end') return null;
+  if (step.type === 'end' || step.next === '') return null;
   if (step.next) return p.steps.find(s => s.id === step.next) || null;
   const i = p.steps.indexOf(step);
   return p.steps[i + 1] || null;
@@ -190,6 +190,7 @@ export function processProblems(p: ProcessBody, forms: { id: number; status: str
       for (const pr of condProblems(r.when, known)) out.push(`“${s.name}” route: ${pr}`);
     }
     if (s.next && !ids.has(s.next)) out.push(`“${s.name}” continues to a removed step.`);
+    if (s.type !== 'end' && !successors(p, s).length) out.push(`“${s.name}”: nothing follows after this block. Connect it to a next block or to an end.`);
     for (const a of s.set || []) { const e = expr.check(a.formula); if (e) out.push(`“${s.name}” ${a.key}: ${e}`); }
   }
   // reachability from the first step, and every step must be able to reach an end
