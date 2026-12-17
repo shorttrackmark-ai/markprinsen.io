@@ -13,7 +13,7 @@
 
   let { params }: { params: { id: string } } = $props();
   let reg = $state<any>(null), options = $state<Record<string, any[]>>({}), q = $state('');
-  let open = $state(false), editing = $state<any>(null), values = $state<Record<string, unknown>>({}), errors = $state<Record<string, string>>({}), history = $state<any[]>([]);
+  let open = $state(false), editing = $state<any>(null), values = $state<Record<string, unknown>>({}), errors = $state<Record<string, string>>({}), history = $state<any[]>([]), links = $state<{ to: any[]; from: any[] }>({ to: [], from: [] });
   const load = () => api.get(`/registers/${params.id}`).then(r => (reg = r));
   load(); api.get(`/forms/${params.id}/options`).then(o => (options = o));
 
@@ -35,8 +35,8 @@
     if (scanKey) { add(); values = fillFromCode(raw, reg.fields, scanKey).values; }
   }
   $effect(() => { const id = route.query.get('r'); if (reg && id) { const r = reg.records.find((x: any) => x.id === Number(id)); if (r && editing?.id !== r.id) edit(r); } });
-  function add() { editing = null; values = {}; errors = {}; history = []; open = true; }
-  async function edit(r: any) { editing = r; values = { ...r.data }; errors = {}; open = true; history = await api.get(`/records/${r.id}/history`); }
+  function add() { editing = null; values = {}; errors = {}; history = []; links = { to: [], from: [] }; open = true; }
+  async function edit(r: any) { editing = r; values = { ...r.data }; errors = {}; open = true; links = { to: [], from: [] }; history = await api.get(`/records/${r.id}/history`); links = await api.get(`/records/${r.id}/links`); }
   async function save(input: Record<string, unknown>) {
     try {
       if (editing) await api.put(`/records/${editing.id}`, { data: input }); else await api.post(`/registers/${params.id}/records`, { data: input });
@@ -73,6 +73,11 @@
     {#snippet actions({ busy })}<button class="btn primary" disabled={busy}>{t('b.save')}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>{t('cancel')}</button>{/snippet}
   </FormView>
   {#if editing}<button type="button" class="btn" style="margin-top:12px" onclick={() => (labels = [labelOf(editing)])}><Tag size={16} />{t('lbl.make')}</button>{/if}
+  {#if links.to.length || links.from.length}
+    <div class="hist"><h3>{t('rel.title')}</h3>
+      <ul>{#each links.to as l}<li><span class="muted small">{l.field}</span> <a href={'#/registers/' + l.register + '?r=' + l.id} onclick={() => (open = false)}>{l.label}</a> <span class="muted small">· {l.registerName}</span></li>{/each}
+        {#each links.from as l}<li><a href={'#/registers/' + l.register + '?r=' + l.id} onclick={() => (open = false)}>{l.label}</a> <span class="muted small">· {l.registerName} › {l.field}</span></li>{/each}</ul></div>
+  {/if}
   {#if history.length}
     <div class="hist"><h3>{t('reg.history')}</h3>
       <ul>{#each history.slice().reverse() as e}<li><span class="muted small">{fmtDate(e.at, true)} · {e.actor_name || t('as.system')}</span><div>{e.kind === 'record.created' || !e.data?.changes ? '+' : changeText(e)}</div></li>{/each}</ul></div>

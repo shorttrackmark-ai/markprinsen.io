@@ -24,7 +24,7 @@
       <input class="title-input" bind:value={def.name} aria-label={t('b.name')} />
       <div class="row small" style="--gap:8px"><KindBadge kind="class" /><Status kind="def" status={def.status} /><span class="muted tnum">v{def.version}</span>{#if dirty || (def.dirty && def.version)}<span class="badge warn">{t('b.changed')}</span>{/if}</div>
       <p class="muted small explain">{explain}{#if def.instances != null}{' '}
-        <a href={kind === 'process' ? '#/handbook/' + def.id + '/cases' : def.kind === 'register' ? '#/registers/' + def.id : '#/handbook'}>{t('f.instances')}: <b>{def.instances}</b></a>{/if}</p>
+        <a href={kind === 'process' ? '#/handbook/' + def.id + '/cases' : def.kind === 'register' ? '#/registers/' + def.id : '#/handbook'}>{kind === 'process' ? t('tab.cases') : t('f.instances')}: <b>{def.instances}</b></a>{/if}</p>
     </div>
     <div class="row">
       {#if def.status === 'active'}<button class="btn ghost sm" onclick={onarchive}><Archive size={15} />{t('b.archive')}</button>{/if}

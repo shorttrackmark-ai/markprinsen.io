@@ -159,6 +159,65 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
   place('processes', incident, L('Kwaliteit/Incidenten', 'Quality/Incidents'), [L('veiligheid', 'safety'), L('wettelijk', 'legal')]);
   place('forms', supplier, L('Inkoop/Leveranciers', 'Purchasing/Suppliers'), [L('wettelijk', 'legal')]);
 
+  // ---- Machine inspection: two linked classes (Machine, Deviation) and one process that reads, changes, creates and links items
+  const machineStatus = [L('In bedrijf', 'Running'), L('Geblokkeerd', 'Blocked')];
+  const machines = form(L('Machines', 'Machines'), L('Alle machines met status, verantwoordelijke en laatste inspectie.', 'All machines with status, owner and last inspection.'), 'register', [
+    { key: 'name', label: L('Naam', 'Name'), type: 'text', required: true },
+    { key: 'code', label: L('Code (scan)', 'Code (scan)'), type: 'scan', required: true, half: true },
+    { key: 'status', label: L('Status', 'Status'), type: 'choice', options: machineStatus, required: true, half: true },
+    { key: 'owner', label: L('Verantwoordelijke', 'Owner'), type: 'person', half: true },
+    { key: 'last_inspection', label: L('Laatste inspectie', 'Last inspection'), type: 'date', half: true },
+  ], admin.id, dep.ops);
+  const deviations = form(L('Afwijkingen', 'Deviations'), L('Vastgestelde afwijkingen, gekoppeld aan de machine waar ze bij horen.', 'Recorded deviations, linked to the machine they concern.'), 'register', [
+    { key: 'title', label: L('Titel', 'Title'), type: 'text', required: true },
+    { key: 'machine', label: L('Machine', 'Machine'), type: 'record', recordForm: machines, required: true, half: true },
+    { key: 'found_on', label: L('Vastgesteld op', 'Found on'), type: 'date', half: true },
+    { key: 'owner', label: L('Verantwoordelijke', 'Owner'), type: 'person', half: true },
+    { key: 'status', label: L('Status', 'Status'), type: 'choice', options: [L('Open', 'Open'), L('Afgehandeld', 'Handled')], required: true, half: true },
+    { key: 'description', label: L('Omschrijving', 'Description'), type: 'textarea' },
+  ], admin.id, dep.ops);
+  const inspectForm = form(L('Inspectie', 'Inspection'), '', 'step', [
+    { key: 'machine', label: L('Machine', 'Machine'), type: 'record', recordForm: machines, required: true },
+    { key: 'inspected', label: L('Inspectiedatum', 'Inspection date'), type: 'date', required: true, half: true },
+    { key: 'temperature', label: L('Temperatuur (°C)', 'Temperature (°C)'), type: 'number', half: true },
+    { key: 'result', label: L('Inspectieresultaat', 'Inspection result'), type: 'choice', options: [L('Goedgekeurd', 'Passed'), L('Afgekeurd', 'Failed')], required: true },
+    { key: 'remarks', label: L('Opmerkingen', 'Remarks'), type: 'textarea', required: true, showWhen: { clauses: [{ field: 'result', op: 'eq', value: L('Afgekeurd', 'Failed') }] }, help: L('Wat is er mis? Dit komt in de afwijking.', 'What is wrong? This goes into the deviation.') },
+  ], daan, dep.ops);
+  const fixForm = form(L('Herstel', 'Repair'), '', 'step', [
+    { key: 'repair', label: L('Wat is er gedaan?', 'What was done?'), type: 'textarea', required: true },
+  ], daan, dep.ops);
+  const sMachine = (id: string, name: string, map: { field: string; value: string }[], next: string) =>
+    ({ id, type: 'register' as const, name, register: { form: machines, mode: 'update' as const, target: 'machine', map }, next });
+  const inspect = process(L('Machine-inspectie', 'Machine inspection'), L('Inspecteer een machine; bij afkeuring wordt de machine geblokkeerd en volgt een afwijking met herstel.', 'Inspect a machine; if it fails it is blocked and a deviation with a repair follows.'), {
+    purpose: L('Alleen veilige machines blijven in bedrijf.', 'Only safe machines stay in operation.'), scope: L('Alle machines', 'All machines'),
+    startForm: inspectForm, starters: [], steps: [
+      { id: 'get', type: 'register', name: L('Machine ophalen', 'Fetch the machine'), register: { form: machines, mode: 'find', match: '@id', value: 'machine', as: 'mach' }, routes: [{ when: { clauses: [{ field: 'result', op: 'eq', value: L('Afgekeurd', 'Failed') }] }, goto: 'block' }], next: 'pass' },
+      { ...sMachine('pass', L('Laatste inspectie bijwerken', 'Update last inspection'), [{ field: 'last_inspection', value: 'inspected' }], 'ok') },
+      { ...sMachine('block', L('Machine blokkeren', 'Block the machine'), [{ field: 'status', value: '"' + machineStatus[1] + '"' }, { field: 'last_inspection', value: 'inspected' }], 'dev') },
+      { id: 'dev', type: 'register', name: L('Afwijking aanmaken en koppelen', 'Create and link a deviation'), register: { form: deviations, mode: 'create', as: 'dev', map: [
+        { field: 'title', value: 'CONCAT("' + L('Afgekeurd: ', 'Failed: ') + '", mach.name)' }, { field: 'machine', value: 'machine' }, { field: 'found_on', value: 'inspected' },
+        { field: 'owner', value: 'mach.owner' }, { field: 'status', value: '"' + L('Open', 'Open') + '"' }, { field: 'description', value: 'remarks' }] }, next: 'fix' },
+      { id: 'fix', type: 'task', name: L('Afwijking herstellen', 'Repair the deviation'), formId: fixForm, assignee: { kind: 'field', field: 'mach.owner' }, dueDays: 5, instructions: L('Herstel de machine en beschrijf wat je gedaan hebt.', 'Repair the machine and describe what you did.'), next: 'free' },
+      { ...sMachine('free', L('Machine weer vrijgeven', 'Release the machine'), [{ field: 'status', value: '"' + machineStatus[0] + '"' }], 'close') },
+      { id: 'close', type: 'register', name: L('Afwijking afhandelen', 'Close the deviation'), register: { form: deviations, mode: 'update', target: 'dev', map: [{ field: 'status', value: '"' + L('Afgehandeld', 'Handled') + '"' }] }, next: 'fixed' },
+      { id: 'ok', type: 'end', name: L('Goedgekeurd', 'Passed'), outcome: L('Goedgekeurd', 'Passed') },
+      { id: 'fixed', type: 'end', name: L('Afgekeurd en hersteld', 'Failed and repaired'), outcome: L('Afgekeurd en hersteld', 'Failed and repaired') },
+    ] }, daan, dep.ops, 90);
+  sql.run('UPDATE forms SET owner_process = ? WHERE id IN (?, ?)', inspect, inspectForm, fixForm);
+  place('processes', inspect, L('Operatie/Onderhoud', 'Operations/Maintenance'), [L('veiligheid', 'safety')]);
+  place('forms', machines, L('Operatie/Onderhoud', 'Operations/Maintenance'), [L('veiligheid', 'safety')]);
+  place('forms', deviations, L('Operatie/Onderhoud', 'Operations/Maintenance'), [L('veiligheid', 'safety'), L('kwaliteit', 'quality')]);
+  const machine = (name: string, code: string, owner: number, ownerName: string, last: string | null) =>
+    sql.insert('INSERT INTO records(form_id, version, data, created_by, created_at) VALUES (?,?,?,?,?)', machines, 1, JSON.stringify({ name, code, status: machineStatus[0], owner, owner_label: ownerName, last_inspection: last }), admin.id, now());
+  const z1 = machine('Zaagmachine Z1', 'MCH-0001', carla, 'Carla Smit', null);
+  const k2 = machine('Kantbank K2', 'MCH-0002', admin.id, sql.value<string>('SELECT name FROM people WHERE id = ?', admin.id)!, null);   // the demo visitor owns this one: the repair task lands on their list
+  machine('Compressor C1', 'MCH-0003', daan, 'Daan Visser', null);
+  {
+    const d = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
+    t.startCase(t.meOf(carla)!, inspect, { machine: z1, inspected: d(-1), temperature: 41, result: L('Goedgekeurd', 'Passed') });                    // passes: last inspection is set
+    t.startCase(t.meOf(carla)!, inspect, { machine: k2, inspected: d(0), temperature: 78, result: L('Afgekeurd', 'Failed'), remarks: L('Lager loopt heet en maakt lawaai.', 'The bearing runs hot and is noisy.') }); // fails: blocked, deviation created, task for the owner
+  }
+
   // ---- a fuller company: more processes (classes) in folders, more registers, so the structure shows at a realistic size
   const simple = (name: string, folder: string, tags: string[], department: string, who: 'starter' | 'manager' | 'role', roleName?: string, instances = 0) => {
     const body: ProcessBody = { purpose: L('Zo voeren we dit uit: ', 'How we carry this out: ') + name.toLowerCase() + '.', scope: '', startForm: null, starters: [], steps: [
@@ -207,7 +266,6 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
     place('forms', id, folder, tags);
     for (const [n, code] of rows) sql.run('INSERT INTO records(form_id, version, data, created_by, created_at) VALUES (?,?,?,?,?)', id, 1, JSON.stringify({ name: n, code, notes: null }), admin.id, now());
   };
-  asset(L('Machines', 'Machines'), L('Alle machines met hun scancode.', 'All machines with their scan code.'), L('Operatie/Onderhoud', 'Operations/Maintenance'), [L('veiligheid', 'safety')], [['Zaagmachine Z1', 'MCH-0001'], ['Kantbank K2', 'MCH-0002'], ['Compressor C1', 'MCH-0003']]);
   asset(L('Gereedschap', 'Tools'), L('Keuringsplichtig gereedschap.', 'Tools that must be inspected.'), L('Operatie/Veiligheid', 'Operations/Safety'), [L('veiligheid', 'safety'), L('wettelijk', 'legal')], [['Boormachine B7', 'GRD-0007'], ['Slijptol S3', 'GRD-0003']]);
   asset(L('Klanten', 'Customers'), L('Klanten met klantnummer.', 'Customers with customer number.'), L('Verkoop/Orders', 'Sales/Orders'), [L('klant', 'customer')], [['Bakkerij Smit', 'KLT-1001'], ['Van Dijk Installatie', 'KLT-1002']]);
   asset(L('Certificaten', 'Certificates'), L('Certificaten en keurmerken.', 'Certificates and marks.'), L('Kwaliteit/Audits', 'Quality/Audits'), [L('wettelijk', 'legal')], [['ISO 9001', 'CRT-0001'], ['VCA**', 'CRT-0002']]);

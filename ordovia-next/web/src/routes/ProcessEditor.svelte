@@ -191,7 +191,7 @@
           <datalist id="dk">{#each dataFields as d}<option value={d.key}>{d.label}</option>{/each}</datalist>
           {#if r.mode === 'find'}
             <div class="grid-2">
-              <label class="field"><span class="label">{t('rs.matchField')}</span><select class="input" bind:value={r.match}><option value="">—</option>{#each regField(r.form) as x}<option value={x.key}>{x.label}</option>{/each}</select></label>
+              <label class="field"><span class="label">{t('rs.matchField')}</span><select class="input" bind:value={r.match}><option value="">—</option><option value="@id">{t('rs.byItem')}</option>{#each regField(r.form) as x}<option value={x.key}>{x.label}</option>{/each}</select></label>
               <label class="field"><span class="label">{t('rs.equals')}</span><input class="input mono" list="dk" bind:value={r.value} placeholder="company" /></label>
             </div>
           {/if}

@@ -177,7 +177,7 @@ export function processProblems(p: ProcessBody, forms: { id: number; status: str
   const known = new Set<string>(['starter', 'decision', 'comment']);
   const fieldsOf = (id: number | null | undefined) => forms.find(f => f.id === id)?.fields || [];
   for (const f of fieldsOf(p.startForm)) known.add(f.key);
-  for (const s of p.steps) { for (const f of fieldsOf(s.formId)) known.add(f.key); for (const a of s.set || []) known.add(a.key); if (s.type === 'register' && s.register?.as) known.add(s.register.as); }
+  for (const s of p.steps) { for (const f of fieldsOf(s.formId)) known.add(f.key); for (const a of s.set || []) known.add(a.key); if (s.type === 'register' && s.register?.as) { known.add(s.register.as); for (const rf of fieldsOf(s.register.form)) known.add(s.register.as + '.' + rf.key); } }
   if (p.startForm && !forms.some(f => f.id === p.startForm && f.status === 'active')) out.push('The request form is not published.');
   for (const s of p.steps) {
     if (!s.name.trim()) out.push('A step has no name.');
@@ -210,7 +210,7 @@ function registerProblems(s: Step, forms: { id: number; status: string; fields: 
   const keys = new Set(f.fields.filter(x => x.type !== 'section' && x.type !== 'calc').map(x => x.key));
   if (r.as && !KEY_RE.test(r.as)) out.push(n + 'the name for the item may only contain lower-case letters, digits and _');
   if (r.mode === 'find') {
-    if (!r.match || !keys.has(r.match)) out.push(n + 'choose the field to look up by.');
+    if (!r.match || (r.match !== '@id' && !keys.has(r.match))) out.push(n + 'choose the field to look up by.');
     const e = expr.check(r.value || ''); if (!(r.value || '').trim()) out.push(n + 'say which value to look for.'); else if (e) out.push(n + 'value: ' + e);
     if (!r.as) out.push(n + 'give the found item a name.');
   } else {

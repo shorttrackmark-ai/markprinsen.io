@@ -111,6 +111,14 @@ describe('register steps', () => {
     { id: 'ok', type: 'end', name: 'Found' }, { id: 'no', type: 'end', name: 'Unknown' }] });
   const find = { form: 5, mode: 'find', match: 'name', value: 'company', as: 'sup' };
   it('accepts a correct register step and names what it knows', () => expect(processProblems(mk(find), [...forms, supplier])).toEqual([]));
+  it('looks up the chosen item itself (@id) and knows the fields of the found item', () => {
+    const p = mk({ form: 5, mode: 'find', match: '@id', value: 'machine', as: 'sup' });
+    p.steps.push({ id: 'fix', type: 'task', name: 'Repair', assignee: { kind: 'field', field: 'sup.name' }, next: 'ok' });
+    p.steps[0].next = 'fix';
+    expect(processProblems(p, [...forms, supplier])).toEqual([]);
+    p.steps[p.steps.length - 1].assignee = { kind: 'field', field: 'sup.nope' } as any;
+    expect(processProblems(p, [...forms, supplier]).some(x => x.includes('sup.nope'))).toBe(true);
+  });
   it('finds mistakes in a register step', () => {
     const p = processProblems(mk({ form: 5, mode: 'update', target: '', map: [{ field: 'nope', value: '1 +' }] }), [...forms, supplier]);
     expect(p.some(x => x.includes('choose which item to change'))).toBe(true);

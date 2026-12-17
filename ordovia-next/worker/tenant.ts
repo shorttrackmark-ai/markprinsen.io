@@ -271,7 +271,7 @@ export class TenantDO extends DurableObject {
     if (r.mode === 'find') {
       const v = expr.safe(r.value || '', data, null);
       if (v == null || v === '' || !r.match) return { values: out(null, null) };
-      const hit = this.sql.one<Row>(`SELECT id, data FROM records WHERE form_id = ? AND ${typeof v === 'string' ? 'lower(json_extract(data, ?)) = lower(?)' : 'json_extract(data, ?) = ?'} ORDER BY id LIMIT 1`, r.form, '$.' + r.match, v as string | number);
+      const hit = r.match === '@id' ? this.sql.one<Row>('SELECT id, data FROM records WHERE form_id = ? AND id = ?', r.form, Number(v)) : this.sql.one<Row>(`SELECT id, data FROM records WHERE form_id = ? AND ${typeof v === 'string' ? 'lower(json_extract(data, ?)) = lower(?)' : 'json_extract(data, ?) = ?'} ORDER BY id LIMIT 1`, r.form, '$.' + r.match, v as string | number);
       return { values: hit ? out(hit.id as number, parse<Row>(hit.data, {})) : out(null, null) };
     }
     if (r.mode === 'create') {
@@ -592,6 +592,25 @@ export class TenantDO extends DurableObject {
       return { ok: true };
     });
     R('GET', '/records/:id/history', (_c, p) => this.events('subject = ?', `record:${Number(p.id)}`));
+    // the relations of one item: what it points to, and which items of other registers point to it
+    R('GET', '/records/:id/links', (_c, p) => {
+      const r = this.sql.one<Row>('SELECT id, form_id, data FROM records WHERE id = ?', Number(p.id));
+      need(r);
+      const data = parse<Row>(r!.data, {});
+      const body = this.published<FormBody>('form', r!.form_id as number);
+      const regName = (id: number) => this.sql.value<string>('SELECT name FROM forms WHERE id = ?', id) || '';
+      const to: Row[] = [], from: Row[] = [];
+      for (const f of body?.fields || []) if (f.type === 'record' && f.recordForm && data[f.key]) to.push({ field: f.label, register: f.recordForm, registerName: regName(f.recordForm), id: data[f.key], label: data[f.key + '_label'] ?? '#' + data[f.key] });
+      for (const reg of this.sql.all<Row>("SELECT id, name FROM forms WHERE kind = 'register' AND owner_process IS NULL AND status = 'active'")) {
+        const fb = this.published<FormBody>('form', reg.id as number);
+        for (const f of (fb?.fields || []).filter(x => x.type === 'record' && x.recordForm === r!.form_id)) {
+          for (const x of this.sql.all<Row>('SELECT id, data FROM records WHERE form_id = ? AND json_extract(data, ?) = ? ORDER BY id DESC LIMIT 100', reg.id, '$.' + f.key, r!.id)) {
+            from.push({ field: f.label, register: reg.id, registerName: reg.name, id: x.id, label: recordLabel(fb!.fields, parse<Row>(x.data, {}), x.id as number) });
+          }
+        }
+      }
+      return { to, from };
+    });
 
     // ================================================================ building (admin)
     for (const def of ['form', 'process'] as const) {
