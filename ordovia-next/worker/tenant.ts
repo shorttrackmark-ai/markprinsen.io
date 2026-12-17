@@ -476,6 +476,45 @@ export class TenantDO extends DurableObject {
       return [...procs.map(r => ({ ...r, type: 'process' })), ...regs.map(r => ({ ...r, type: 'class' }))].map(r => ({ ...r, tags: parse<string[]>((r as Row).tags, []) }));
     });
 
+    // ---------- the company map: three layers. 3 building blocks (the language), 2 design (processes, registers and how they connect), 1 in use (cases, items).
+    R('GET', '/map', () => {
+      const procRows = this.sql.all<Row>("SELECT id, name, folder, (SELECT count(*) FROM cases c WHERE c.process_id = processes.id AND c.status = 'open') AS running, (SELECT count(*) FROM cases c WHERE c.process_id = processes.id) AS cases FROM processes WHERE status = 'active' ORDER BY name");
+      const regRows = this.sql.all<Row>("SELECT id, name, folder, (SELECT count(*) FROM records r WHERE r.form_id = forms.id) AS items FROM forms WHERE kind = 'register' AND owner_process IS NULL AND status = 'active' ORDER BY name");
+      const regIds = new Set(regRows.map(r => r.id as number));
+      const fieldUse: Record<string, number> = {}, stepUse: Record<string, number> = {}, routeCount = { n: 0 };
+      const countFields = (fields: Field[] | undefined, into: (id: number) => void) => {
+        for (const f of fields || []) { fieldUse[f.type] = (fieldUse[f.type] || 0) + 1; if (f.type === 'record' && f.recordForm && regIds.has(f.recordForm)) into(f.recordForm); }
+      };
+      const registers = regRows.map(r => {
+        const body = this.published<FormBody>('form', r.id as number);
+        const links = new Set<number>();
+        countFields(body?.fields, id => links.add(id));
+        return { id: r.id, name: r.name, folder: r.folder, items: r.items, fields: (body?.fields || []).filter(f => f.type !== 'section').length, refers: [...links].filter(id => id !== r.id) };
+      });
+      const processes = procRows.map(p => {
+        const body = this.published<ProcessBody>('process', p.id as number);
+        const uses = new Map<number, Set<string>>();
+        const use = (id: number, how: string) => { if (!uses.has(id)) uses.set(id, new Set()); uses.get(id)!.add(how); };
+        const formIds = [body?.startForm, ...(body?.steps || []).map(s => s.formId)].filter((x): x is number => !!x);
+        for (const fid of formIds) countFields(this.published<FormBody>('form', fid)?.fields, id => use(id, 'refer'));
+        for (const s of body?.steps || []) {
+          stepUse[s.type] = (stepUse[s.type] || 0) + 1;
+          routeCount.n += (s.routes || []).length;
+          if (s.type === 'register' && s.register?.form && regIds.has(s.register.form)) use(s.register.form, s.register.mode);
+        }
+        return { id: p.id, name: p.name, folder: p.folder, running: p.running, cases: p.cases, steps: (body?.steps || []).length,
+          uses: [...uses.entries()].map(([register, how]) => ({ register, how: [...how] })) };
+      });
+      const people = this.sql.value<number>('SELECT count(*) FROM people WHERE active = 1') || 0;
+      const roles = new Set<string>();
+      for (const r of this.sql.all<Row>('SELECT roles FROM people WHERE active = 1')) for (const x of parse<string[]>(r.roles, [])) roles.add(x);
+      return {
+        blocks: { fields: fieldUse, steps: stepUse, routes: routeCount.n, roles: roles.size, people },
+        registers, processes,
+        use: { open: processes.reduce((a, p) => a + (p.running as number), 0), cases: processes.reduce((a, p) => a + (p.cases as number), 0), items: registers.reduce((a, r) => a + (r.items as number), 0) },
+      };
+    });
+
     // ---------- handbook (everyone): what runs is what is documented
     R('GET', '/handbook', () => this.sql.all<Row>("SELECT p.id, p.name, p.description, p.version, p.review_at, p.department, p.folder, p.tags, pe.name AS owner, (SELECT count(*) FROM cases c WHERE c.process_id = p.id) AS instances, (SELECT count(*) FROM cases c WHERE c.process_id = p.id AND c.status = 'open') AS running FROM processes p LEFT JOIN people pe ON pe.id = p.owner WHERE p.status = 'active' ORDER BY p.folder, p.name")
       .map(r => ({ ...r, tags: parse<string[]>(r.tags, []), purpose: this.published<ProcessBody>('process', r.id as number)?.purpose || '' })));

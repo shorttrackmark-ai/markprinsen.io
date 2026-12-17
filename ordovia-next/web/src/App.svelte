@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, type Component } from 'svelte';
-  import { Inbox, FolderKanban, Users, ShieldCheck, Settings, LogOut, Menu, X, Sun, Moon } from 'lucide-svelte';
+  import { Inbox, FolderKanban, Users, ShieldCheck, Settings, LogOut, Menu, X, Sun, Moon, Layers } from 'lucide-svelte';
   import { session, loadSession, route, match, toasts } from './lib/state.svelte';
   import { t } from './lib/i18n.svelte';
   import { api } from './lib/api';
@@ -14,6 +14,7 @@
     ['/task/:id', () => import('./routes/Task.svelte')],
     ['/cases', () => import('./routes/Cases.svelte')],
     ['/cases/:id', () => import('./routes/Case.svelte')],
+    ['/map', () => import('./routes/Map.svelte')],
     ['/handbook', () => import('./routes/Handbook.svelte')],
     // a process and a class are one page each, with tabs: overview / cases / design, and items / design
     ['/handbook/:id', () => import('./routes/ProcessPage.svelte')],
@@ -57,6 +58,7 @@
   const nav = $derived([
     { href: '/', icon: Inbox, label: t('nav.home'), badge: session.openTasks, exact: true },
     { href: '/cases', icon: FolderKanban, label: t('nav.cases') },
+    { href: '/map', icon: Layers, label: t('nav.map') },
   ]);
   const build = $derived([
     { href: '/org', icon: Users, label: t('nav.org') },

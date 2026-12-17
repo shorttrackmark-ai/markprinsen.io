@@ -7,6 +7,7 @@
   import Dialog from '../lib/ui/Dialog.svelte';
   import { fillFromCode } from '$shared/codes';
   import KindBadge from '../lib/ui/KindBadge.svelte';
+  import UsedBy from '../lib/ui/UsedBy.svelte';
   import ScanDialog from '../lib/ui/ScanDialog.svelte';
   import Labels, { type Label } from '../lib/ui/Labels.svelte';
 
@@ -62,6 +63,7 @@
         </tbody>
       </table>
     </div>
+    <UsedBy id={params.id} />
   {/if}
   </div>
 </div>

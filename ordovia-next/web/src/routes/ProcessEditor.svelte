@@ -49,6 +49,24 @@
     if (def.steps.some((s: Step) => s.type === 'approval')) out.push({ key: 'decision', label: t('b.step.approval'), options: ['approve', 'reject'], labels: { approve: t('decision.approve'), reject: t('decision.reject') } });
     return out;
   });
+  /** the same data names, each with where it comes from: the variable overview of the process */
+  const dataRows = $derived.by(() => {
+    if (!def) return [];
+    const out: { key: string; label: string; type?: string; from: string }[] = [];
+    const put = (key: string, label: string, type: string | undefined, from: string) => { if (!out.some(o => o.key === key)) out.push({ key, label, type, from }); };
+    const fieldsOf = (id: number | null | undefined) => (forms.find(f => f.id === id)?.fields || []).filter((f: any) => f.type !== 'section');
+    fieldsOf(def.startForm).forEach((f: any) => put(f.key, f.label, f.type, t('dp.from.start')));
+    for (const s of def.steps as Step[]) {
+      fieldsOf(s.formId).forEach((f: any) => put(f.key, f.label, f.type, t('dp.from.step', { n: s.name })));
+      (s.set || []).forEach(a => put(a.key, a.key, 'calc', t('dp.from.calc', { n: s.name })));
+      if (s.type === 'register' && s.register?.as) {
+        put(s.register.as, s.register.as, 'record', t('dp.from.register', { n: s.name }));
+        regField(s.register.form).forEach((x: any) => put(s.register!.as + '.' + x.key, `${s.register!.as} › ${x.label}`, x.type, t('dp.from.register', { n: s.name })));
+      }
+      if (s.type === 'approval') put('decision', t('b.step.approval'), undefined, t('dp.from.step', { n: s.name }));
+    }
+    return out;
+  });
   const personFields = $derived(dataFields.filter(f => f.type === 'person'));
   const label = (k: string) => dataFields.find(f => f.key === k)?.label || k;
 
@@ -234,6 +252,14 @@
       <FieldsEditor bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} />
     </div>
   {/if}
+
+  <div class="card pad stack" style="--gap:8px"><span class="eyebrow">{t('dp.title')}</span><p class="small muted" style="margin:0">{t('dp.lead')}</p>
+    {#if dataRows.length}
+      <table class="table dp"><tbody>
+        {#each dataRows as r (r.key)}<tr><td><b>{r.label}</b></td><td class="muted"><code>{r.key}</code></td><td class="hide-s">{r.type ? t('ft.' + r.type) : ''}</td><td class="muted small">{r.from}</td></tr>{/each}
+      </tbody></table>
+    {:else}<span class="muted small">{t('dp.none')}</span>{/if}
+  </div>
 
   <div class="card pad stack" style="--gap:10px"><span class="eyebrow">{t('b.diagram')}</span>
     <FlowDiagram steps={def.steps} selected={sel} onselect={(id) => (sel = id)} fieldLabel={label} /></div>

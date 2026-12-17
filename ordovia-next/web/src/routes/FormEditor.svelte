@@ -8,6 +8,7 @@
   import { t } from '../lib/i18n.svelte';
   import DefShell from '../lib/ui/DefShell.svelte';
   import FieldsEditor from '../lib/ui/FieldsEditor.svelte';
+  import UsedBy from '../lib/ui/UsedBy.svelte';
 
   let { params }: { params: { id: string } } = $props();
   let def = $state<any>(null), dir = $state<any>({ people: [], departments: [], roles: [] }), registers = $state<any[]>([]);
@@ -39,6 +40,7 @@
 {#if !def}<div class="page"><div class="skeleton" style="height:320px"></div></div>
 {:else}
 <DefShell {folders} bind:def kind="form" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
+  {#if def.kind === 'register' && def.version}<UsedBy id={params.id} warn />{/if}
   <FieldsEditor bind:fields={def.fields} {dir} {registers} versioned={!!def.version} />
 </DefShell>
 {/if}
