@@ -482,8 +482,17 @@ export class TenantDO extends DurableObject {
       const regRows = this.sql.all<Row>("SELECT id, name, folder, (SELECT count(*) FROM records r WHERE r.form_id = forms.id) AS items FROM forms WHERE kind = 'register' AND owner_process IS NULL AND status = 'active' ORDER BY name");
       const regIds = new Set(regRows.map(r => r.id as number));
       const fieldUse: Record<string, number> = {}, stepUse: Record<string, number> = {}, routeCount = { n: 0 };
+      const opts: Record<string, number> = {}, ops: Record<string, number> = {}, assign: Record<string, number> = {};
+      const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] || 0) + 1; };
+      const countCond = (c: any, where: string) => { if (!c) return; bump(opts, where); for (const cl of c.clauses || []) bump(ops, cl.op); if (c.formula) bump(ops, 'formula'); if (c.any) bump(ops, 'any'); };
       const countFields = (fields: Field[] | undefined, into: (id: number) => void) => {
-        for (const f of fields || []) { fieldUse[f.type] = (fieldUse[f.type] || 0) + 1; if (f.type === 'record' && f.recordForm && regIds.has(f.recordForm)) into(f.recordForm); }
+        for (const f of fields || []) {
+          fieldUse[f.type] = (fieldUse[f.type] || 0) + 1;
+          if (f.required) bump(opts, 'required'); if (f.help) bump(opts, 'help'); if (f.min != null || f.max != null) bump(opts, 'limits');
+          if (f.half) bump(opts, 'half'); if (f.role) bump(opts, 'personRole'); if (f.type === 'calc') bump(opts, 'formula');
+          countCond(f.showWhen, 'showWhen'); countCond(f.rule, 'rule');
+          if (f.type === 'record' && f.recordForm && regIds.has(f.recordForm)) into(f.recordForm);
+        }
       };
       const registers = regRows.map(r => {
         const body = this.published<FormBody>('form', r.id as number);
@@ -500,16 +509,28 @@ export class TenantDO extends DurableObject {
         for (const s of body?.steps || []) {
           stepUse[s.type] = (stepUse[s.type] || 0) + 1;
           routeCount.n += (s.routes || []).length;
+          for (const r of s.routes || []) countCond(r.when, 'route');
+          if ((s.type === 'task' || s.type === 'approval') && s.assignee) bump(assign, s.assignee.kind);
+          if (s.dueDays) bump(opts, 'due'); if (s.instructions) bump(opts, 'instructions'); if (s.set?.length) bump(opts, 'calcStep');
+          if (s.type === 'register' && s.register?.map?.length) bump(opts, 'mapValues');
           if (s.type === 'register' && s.register?.form && regIds.has(s.register.form)) use(s.register.form, s.register.mode);
         }
         return { id: p.id, name: p.name, folder: p.folder, running: p.running, cases: p.cases, steps: (body?.steps || []).length,
           uses: [...uses.entries()].map(([register, how]) => ({ register, how: [...how] })) };
       });
-      const people = this.sql.value<number>('SELECT count(*) FROM people WHERE active = 1') || 0;
-      const roles = new Set<string>();
-      for (const r of this.sql.all<Row>('SELECT roles FROM people WHERE active = 1')) for (const x of parse<string[]>(r.roles, [])) roles.add(x);
+      // who we are: departments (with manager and head count) and roles (functions)
+      const folks = this.sql.all<Row>('SELECT id, name, department, roles FROM people WHERE active = 1 ORDER BY name').map(p => ({ id: p.id as number, name: p.name as string, department: p.department as string | null, roles: parse<string[]>(p.roles, []) }));
+      const depRows = this.sql.all<Row>('SELECT name, manager FROM departments ORDER BY name');
+      const deptNames = new Set<string>([...depRows.map(d => d.name as string), ...folks.map(p => p.department).filter((x): x is string => !!x)]);
+      const departments = [...deptNames].sort((a, b) => a.localeCompare(b, 'nl')).map(name => {
+        const mem = folks.filter(p => p.department === name), mgr = folks.find(p => p.id === depRows.find(d => d.name === name)?.manager);
+        return { name, people: mem.length, manager: mgr?.name || null, roles: [...new Set(mem.flatMap(p => p.roles))].sort() };
+      });
+      const roleNames = [...new Set(folks.flatMap(p => p.roles))].sort();
+      const rolesOut = roleNames.map(name => ({ name, people: folks.filter(p => p.roles.includes(name)).length }));
       return {
-        blocks: { fields: fieldUse, steps: stepUse, routes: routeCount.n, roles: roles.size, people },
+        blocks: { fields: fieldUse, steps: stepUse, opts, ops, assign, routes: routeCount.n },
+        org: { people: folks.length, departments, roles: rolesOut, functions: expr.functions },
         registers, processes,
         use: { open: processes.reduce((a, p) => a + (p.running as number), 0), cases: processes.reduce((a, p) => a + (p.cases as number), 0), items: registers.reduce((a, r) => a + (r.items as number), 0) },
       };

@@ -1,23 +1,21 @@
 <script lang="ts">
   // The company map: the same app seen in three layers. Layer 3 = building blocks (the language), 2 = design
-  // (registers and processes, and how they connect), 1 = in use (cases and items). Each layer is made from the one above it.
-  import { Workflow, Database, ArrowDown } from 'lucide-svelte';
+  // (who we are, what we have, what we do, and how they connect), 1 = in use (cases and items). Each layer is made from the one above it.
+  import { Workflow, Database, Users, ArrowDown } from 'lucide-svelte';
   import { api } from '../lib/api';
   import { session } from '../lib/state.svelte';
   import { t } from '../lib/i18n.svelte';
 
   type Proc = { id: number; name: string; folder: string; running: number; cases: number; steps: number; uses: { register: number; how: string[] }[] };
   type Reg = { id: number; name: string; folder: string; items: number; fields: number; refers: number[] };
-  let m = $state<{ blocks: any; registers: Reg[]; processes: Proc[]; use: any } | null>(null);
+  type Dept = { name: string; people: number; manager: string | null; roles: string[] };
+  let m = $state<{ blocks: any; org: { people: number; departments: Dept[]; roles: { name: string; people: number }[]; functions: string[] }; registers: Reg[]; processes: Proc[]; use: any } | null>(null);
   api.get('/map').then(r => (m = r as any));
 
-  const FIELD_ORDER = ['text', 'textarea', 'number', 'date', 'choice', 'multi', 'yesno', 'person', 'record', 'calc', 'scan'];
-  const STEP_ORDER = ['task', 'approval', 'automation', 'register', 'end'];
   const top = (f: string) => (f || '').split('/')[0] || '';
   const regName = (id: number) => m?.registers.find(r => r.id === id)?.name || '';
   const usedBy = (id: number) => (m?.processes || []).filter(p => p.uses.some(u => u.register === id));
   const how = (id: number, p: Proc) => p.uses.find(u => u.register === id)?.how || [];
-  // group by the top folder (the department), keeping "no folder" last
   function group<T extends { folder: string }>(xs: T[]) {
     const g = new Map<string, T[]>();
     for (const x of xs) { const k = top(x.folder); if (!g.has(k)) g.set(k, []); g.get(k)!.push(x); }
@@ -26,6 +24,37 @@
   const procGroups = $derived(group(m?.processes || []));
   const regGroups = $derived(group(m?.registers || []));
   const empty = $derived(!!m && !m.processes.length && !m.registers.length);
+
+  // ---- layer 3: every building block, in groups. n = how often it is used in the published designs (undefined = just listed)
+  type Blk = { label: string; hint?: string; n?: number };
+  const FIELD_ORDER = ['text', 'textarea', 'number', 'date', 'choice', 'multi', 'yesno', 'person', 'record', 'calc', 'scan'];
+  const STEP_ORDER = ['task', 'approval', 'automation', 'register', 'end'];
+  const OPS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'filled', 'empty', 'contains'];
+  const FN_GROUPS: [string, string[]][] = [
+    ['calc', ['SUM', 'AVG', 'MIN', 'MAX', 'COUNT', 'ROUND', 'FLOOR', 'CEIL', 'ABS', 'NUMBER']],
+    ['text', ['TEXT', 'LEN', 'UPPER', 'LOWER', 'TRIM', 'CONCAT', 'CONTAINS']],
+    ['logic', ['IF', 'AND', 'OR', 'NOT', 'ISEMPTY', 'COALESCE']],
+    ['date', ['TODAY', 'NOW', 'YEAR', 'MONTH', 'WEEKDAY', 'ADDDAYS', 'DAYS', 'WORKDAYS']],
+  ];
+  const groups = $derived.by((): { title: string; blocks: Blk[]; mono?: boolean }[] => {
+    if (!m) return [];
+    const b = m.blocks;
+    const o = (k: string): Blk => ({ label: t('map.o.' + k), hint: t('map.o.' + k + '.h'), n: b.opts[k] });
+    const known = new Set(FN_GROUPS.flatMap(g => g[1]));
+    const other = (m.org.functions || []).filter(f => !known.has(f));
+    return [
+      { title: t('map.g.data'), blocks: FIELD_ORDER.map(k => ({ label: t('ft.' + k), n: b.fields[k] })) },
+      { title: t('map.g.field'), blocks: ['required', 'limits', 'help', 'half', 'personRole', 'formula', 'showWhen', 'rule'].map(o) },
+      { title: t('map.g.steps'), blocks: STEP_ORDER.map(k => ({ label: t('b.step.' + k), hint: t('map.st.' + k), n: b.steps[k] })) },
+      { title: t('map.g.step'), blocks: ['route', 'due', 'instructions', 'calcStep', 'mapValues'].map(o) },
+      { title: t('map.g.who'), blocks: ['starter', 'manager', 'role', 'person', 'field'].map(k => ({ label: t('map.w.' + k), n: b.assign[k] })) },
+      { title: t('map.g.rules'), blocks: [...OPS.map(k => ({ label: t('op.' + k), n: b.ops[k] })), { label: t('map.op.any'), n: b.ops.any }, { label: t('map.op.formula'), n: b.ops.formula }] },
+      ...FN_GROUPS.map(([k, fns]) => ({ title: t('map.g.formulas') + ' · ' + t('map.fn.' + k), blocks: fns.map(label => ({ label })), mono: true })),
+      ...(other.length ? [{ title: t('map.g.formulas') + ' · ' + t('map.fn.other'), blocks: other.map(label => ({ label })), mono: true }] : []),
+      { title: t('map.g.org'), blocks: ['dept', 'role', 'person', 'manager', 'owner', 'review', 'folder', 'tag', 'version', 'status', 'audit', 'scan'].map(k => ({ label: t('map.s.' + k), hint: t('map.s.' + k + '.h') })) },
+    ];
+  });
+  const total = $derived(groups.reduce((a, g) => a + g.blocks.length, 0));
 </script>
 
 <div class="page wide">
@@ -37,16 +66,16 @@
 
     <!-- LAYER 3: building blocks -->
     <section class="layer l3">
-      <header><span class="n">3</span><div><span class="eyebrow">{t('map.layer', { n: 3 })}</span><h2>{t('map.l3')}</h2></div></header>
-      <p class="what">{t('map.l3.what')} <span class="code">{t('map.l3.code')}</span></p>
-      <div class="two">
-        <div><h3>{t('map.fields')}</h3>
-          <div class="chips">{#each FIELD_ORDER as k}<span class="blk" class:zero={!m.blocks.fields[k]}>{t('ft.' + k)}{#if m.blocks.fields[k]}<b>{t('map.usedN', { n: m.blocks.fields[k] })}</b>{/if}</span>{/each}</div></div>
-        <div><h3>{t('map.steps')}</h3>
-          <div class="chips">{#each STEP_ORDER as k}<span class="blk" class:zero={!m.blocks.steps[k]} title={t('map.st.' + k)}>{t('b.step.' + k)}{#if m.blocks.steps[k]}<b>{t('map.usedN', { n: m.blocks.steps[k] })}</b>{/if}</span>{/each}</div>
-          <ul class="stepdoc">{#each STEP_ORDER as k}<li><b>{t('b.step.' + k)}</b> {t('map.st.' + k)}</li>{/each}</ul></div>
+      <header><span class="n">3</span><div><span class="eyebrow">{t('map.layer', { n: 3 })}</span><h2>{t('map.l3')} <small class="muted">· {total}</small></h2></div></header>
+      <p class="what">{t('map.l3.what')}</p>
+      <div class="gridg">
+        {#each groups as g}
+          <div class="grp"><h3>{g.title}</h3>
+            <div class="chips">{#each g.blocks as k}<span class="blk" class:mono={g.mono} class:zero={k.n === 0 || (k.n === undefined && false)} title={k.hint}>{k.label}{#if k.n}<b>{t('map.usedN', { n: k.n })}</b>{/if}</span>{/each}</div>
+            {#if g.title === t('map.g.steps')}<ul class="stepdoc">{#each STEP_ORDER as k}<li><b>{t('b.step.' + k)}</b> {t('map.st.' + k)}</li>{/each}</ul>{/if}
+          </div>
+        {/each}
       </div>
-      <p class="also"><span class="eyebrow">{t('map.other')}</span> <b class="tnum">{m.blocks.routes}</b> {t('map.routes')} · <b class="tnum">{m.blocks.roles}</b> {t('map.roles')} · <b class="tnum">{m.blocks.people}</b> {t('map.people')}</p>
     </section>
 
     <div class="made" aria-hidden="true"><ArrowDown size={16} />{t('map.madeFrom')}</div>
@@ -54,7 +83,25 @@
     <!-- LAYER 2: design -->
     <section class="layer l2">
       <header><span class="n">2</span><div><span class="eyebrow">{t('map.layer', { n: 2 })}</span><h2>{t('map.l2')}</h2></div></header>
-      <p class="what">{t('map.l2.what')} <span class="code">{t('map.l2.code')}</span></p>
+      <p class="what">{t('map.l2.what2')}</p>
+
+      <div>
+        <h3><Users size={15} /> {t('map.who')} <small>{t('map.whoHint')}</small>{#if session.user?.admin}<a class="small manage" href="#/org">{t('map.manageOrg')} →</a>{/if}</h3>
+        {#if m.org.departments.length}
+          <div class="depts">
+            {#each m.org.departments as d}
+              <div class="node dept-card"><b>{d.name}</b>
+                <span class="meta">{d.people === 1 ? t('map.depPerson') : t('map.depPeople', { n: d.people })} · {d.manager ? t('map.depManager', { n: d.manager }) : t('map.noManager')}</span>
+                {#if d.roles.length}<div class="links">{#each d.roles as r}<span class="link">{r}</span>{/each}</div>{/if}</div>
+            {/each}
+          </div>
+        {:else}<div class="notice">{t('map.noDeps')}</div>{/if}
+        {#if m.org.roles.length}
+          <div class="row rolesrow"><span class="eyebrow">{t('map.rolesTitle')}</span>
+            {#each m.org.roles as r}<span class="link"><b>{r.name}</b> {r.people}</span>{/each}</div>
+        {/if}
+      </div>
+
       {#if empty}<div class="notice">{t('map.empty')}</div>
       {:else}
       <div class="two design">
@@ -92,11 +139,12 @@
     <!-- LAYER 1: in use -->
     <section class="layer l1">
       <header><span class="n">1</span><div><span class="eyebrow">{t('map.layer', { n: 1 })}</span><h2>{t('map.l1')}</h2></div></header>
-      <p class="what">{t('map.l1.what')} <span class="code">{t('map.l1.code')}</span></p>
+      <p class="what">{t('map.l1.what')}</p>
       <div class="stats">
         <a class="stat" href="#/cases"><b class="tnum">{m.use.open}</b><span>{t('map.open')}</span></a>
         <a class="stat" href="#/cases"><b class="tnum">{m.use.cases}</b><span>{t('map.cases')}</span></a>
         <div class="stat"><b class="tnum">{m.use.items}</b><span>{t('map.items')}</span></div>
+        <div class="stat"><b class="tnum">{m.org.people}</b><span>{t('map.items.people')}</span></div>
       </div>
     </section>
   </div>
@@ -114,34 +162,38 @@
   .n { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 720; background: var(--surface-2); border: 1.5px solid var(--line-strong, var(--line)); flex: none; }
   .l2 .n { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
   .what { margin: 0; color: var(--ink-2); max-width: 78ch; }
-  .code { color: var(--muted); font-style: italic; white-space: nowrap; }
   .made { align-self: flex-start; margin-left: 38px; display: flex; align-items: center; gap: 6px; padding: 6px 0; color: var(--muted); font-size: 12.5px; font-weight: 600; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-  h3 { margin: 0 0 8px; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+  .gridg { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; }
+  .grp .stepdoc { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--ink-2); }
+  h3 { margin: 0 0 8px; font-size: 13.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   h3 small { color: var(--muted); font-weight: 500; }
+  .manage { margin-left: auto; font-weight: 560; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .blk { display: inline-flex; align-items: baseline; gap: 7px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); font-weight: 600; font-size: 13px; }
+  .blk.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 520; padding: 3px 8px; }
   .blk b { font-weight: 500; font-size: 11.5px; color: var(--muted); }
   .blk.zero { opacity: .55; }
-  .stepdoc { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--ink-2); }
-  .also { margin: 0; font-size: 13.5px; color: var(--ink-2); }
-  .also .eyebrow { margin-right: 6px; }
+  .depts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+  .dept-card { margin-bottom: 0; border-left: 3px solid var(--warn, var(--ink-2)); }
+  .rolesrow { flex-wrap: wrap; gap: 6px; margin-top: 12px; align-items: center; }
+  .rolesrow .link b { margin-right: 4px; }
   .dept { font-size: 11.5px; font-weight: 640; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 12px 0 6px; }
   .dept:first-of-type { margin-top: 0; }
   .node { border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
   .node.proc { border-left: 3px solid var(--accent); }
   .node.reg { border-left: 3px solid var(--ink-2); }
-  .meta { font-size: 12px; color: var(--muted); }
-  .links.none { display: none; }
   .node.proc:not(:has(.link)) { flex-direction: row; align-items: baseline; gap: 10px; padding: 6px 12px; }
+  .meta { font-size: 12px; color: var(--muted); }
   .links { display: flex; flex-wrap: wrap; gap: 5px; }
+  .links.none { display: none; }
   .link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); text-decoration: none !important; }
-  .link:hover { border-color: var(--accent); }
+  a.link:hover { border-color: var(--accent); }
   .link b { font-weight: 640; color: var(--ink); }
   .stats { display: flex; gap: 12px; flex-wrap: wrap; }
-  .stat { min-width: 150px; flex: 1; padding: 12px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); display: flex; flex-direction: column; gap: 2px; text-decoration: none !important; color: inherit; }
+  .stat { min-width: 140px; flex: 1; padding: 12px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); display: flex; flex-direction: column; gap: 2px; text-decoration: none !important; color: inherit; }
   a.stat:hover { border-color: var(--accent); }
   .stat b { font-size: 26px; font-weight: 700; }
   .stat span { font-size: 12.5px; color: var(--muted); }
-  @media (max-width: 880px) { .two { grid-template-columns: 1fr; gap: 18px; } .layer { padding: 16px; } .code { white-space: normal; } }
+  @media (max-width: 880px) { .two, .gridg { grid-template-columns: 1fr; gap: 18px; } .layer { padding: 16px; } }
 </style>
