@@ -3,6 +3,7 @@
   import { Plus, ArrowUp, ArrowDown, Trash2, Type, AlignLeft, Hash, Calendar, ListChecks, CircleDot, ToggleLeft, User, Database, Calculator, Heading, ScanLine } from 'lucide-svelte';
   import type { Field, FieldType } from '$shared/model';
   import { formProblems } from '$shared/logic';
+  import { allFolders } from '../lib/folders';
   import { api, ApiError } from '../lib/api';
   import { toast } from '../lib/state.svelte';
   import { t } from '../lib/i18n.svelte';
@@ -13,6 +14,8 @@
   let { params }: { params: { id: string } } = $props();
   let def = $state<any>(null), dir = $state<any>({ people: [], departments: [], roles: [] }), registers = $state<any[]>([]);
   let sel = $state(0), saving = $state(false), saved = $state(''), previewKey = $state(0);
+  let folders = $state<string[]>([]);
+  Promise.all([api.get('/admin/forms'), api.get('/admin/processes')]).then(([a, b]) => (folders = allFolders([...a, ...b])));
   const load = async () => { def = await api.get(`/admin/forms/${params.id}`); def.fields ||= []; await tick(); saved = snapshot(); };
   load();
   api.get('/directory').then(d => (dir = d));
@@ -24,7 +27,7 @@
     { type: 'record', icon: Database }, { type: 'calc', icon: Calculator }, { type: 'scan', icon: ScanLine }, { type: 'section', icon: Heading },
   ];
   const iconOf = (ty: string) => types.find(x => x.type === ty)?.icon || Type;
-  const snapshot = () => JSON.stringify({ n: def?.name, d: def?.description, o: def?.owner, dep: def?.department, r: def?.review_at, k: def?.kind, f: def?.fields });
+  const snapshot = () => JSON.stringify({ n: def?.name, d: def?.description, o: def?.owner, dep: def?.department, r: def?.review_at, fo: def?.folder, tg: def?.tags, k: def?.kind, f: def?.fields });
   const dirty = $derived(!!def && snapshot() !== saved);
   const problems = $derived(def ? formProblems({ kind: def.kind, fields: def.fields }) : []);
   const field = $derived(def?.fields[sel] as Field | undefined);
@@ -61,7 +64,7 @@
 
 {#if !def}<div class="page"><div class="skeleton" style="height:320px"></div></div>
 {:else}
-<DefShell bind:def kind="form" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
+<DefShell {folders} bind:def kind="form" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
   <div class="card pad kind">
     <span class="label">{t('b.kind')}</span>
     <div class="choices"><label class="choice"><input type="radio" bind:group={def.kind} value="step" />{t('b.kind.step')}</label><label class="choice"><input type="radio" bind:group={def.kind} value="register" />{t('b.kind.register')}</label></div>

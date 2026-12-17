@@ -1,12 +1,14 @@
 <script lang="ts">
   import { Plus, ScanLine, Tag } from 'lucide-svelte';
   import { api, ApiError } from '../lib/api';
-  import { toast, route } from '../lib/state.svelte';
+  import { toast, route, session } from '../lib/state.svelte';
   import { t, fmtValue, fmtDate } from '../lib/i18n.svelte';
   import FormView from '../lib/ui/FormView.svelte';
   import Dialog from '../lib/ui/Dialog.svelte';
   import { fillFromCode } from '$shared/codes';
-  import Panes from '../lib/ui/Panes.svelte';
+  import FolderPane from '../lib/ui/FolderPane.svelte';
+  import KindBadge from '../lib/ui/KindBadge.svelte';
+  import { inFolder } from '../lib/folders';
   import ScanDialog from '../lib/ui/ScanDialog.svelte';
   import Labels, { type Label } from '../lib/ui/Labels.svelte';
 
@@ -14,10 +16,10 @@
   let reg = $state<any>(null), options = $state<Record<string, any[]>>({}), q = $state('');
   let open = $state(false), editing = $state<any>(null), values = $state<Record<string, unknown>>({}), errors = $state<Record<string, string>>({}), history = $state<any[]>([]);
   // the left pane lists every register, so a company with many registers can jump between them
-  let regs = $state<any[]>([]), sel = $state(params.id);
+  let regs = $state<any[]>([]), rq = $state(''), rtag = $state(''), rfolder = $state('');
   api.get('/registers').then(r => (regs = r));
-  $effect(() => { if (sel !== params.id) location.hash = '#/registers/' + sel; });
-  const groups = $derived(regs.map(r => ({ key: String(r.id), label: r.name, count: r.count })));
+  const shownRegs = $derived(regs.filter(r => inFolder(r, rfolder) && (!rtag || r.tags.includes(rtag)) && (!rq || (r.name + ' ' + r.tags.join(' ')).toLowerCase().includes(rq.toLowerCase()))));
+  const pick = (r: any) => (location.hash = '#/registers/' + r.id);
   const load = () => api.get(`/registers/${params.id}`).then(r => (reg = r));
   load(); api.get(`/forms/${params.id}/options`).then(o => (options = o));
 
@@ -51,10 +53,12 @@
 </script>
 
 <div class="page wide">
-  <Panes title={t('reg.title')} {groups} bind:selected={sel}>
+  <div class="panes">
+  <FolderPane title={t('f.classes')} items={shownRegs} leaves activeId={params.id} onpick={pick} bind:q={rq} bind:tag={rtag} />
+  <div class="work">
   {#if !reg}<div class="skeleton" style="height:240px"></div>
   {:else}
-    <div class="page-head"><div class="titles"><h1>{reg.name}</h1>{#if reg.description}<p class="muted">{reg.description}</p>{/if}</div>
+    <div class="page-head"><div class="titles"><div class="row small" style="--gap:8px"><KindBadge kind="instance" /><span class="muted">{t('f.instancesOf', { n: reg.name })}</span>{#if session.user?.admin}<a href={'#/build/forms/' + params.id}>{t('f.classOf', { n: reg.name })} v{reg.version}</a>{/if}</div><h1>{reg.name}</h1>{#if reg.description}<p class="muted">{reg.description}</p>{/if}</div>
       <input class="input search" type="search" placeholder={t('search')} bind:value={q} aria-label={t('search')} />
       <button class="btn" onclick={() => (scanOpen = true)}><ScanLine size={16} />{t('scan.title')}</button>
       {#if shown.length}<button class="btn" onclick={() => (labels = shown.map(labelOf))} title={t('lbl.all')}><Tag size={16} /><span class="lbl">{t('lbl.make')}</span></button>{/if}
@@ -68,10 +72,11 @@
       </table>
     </div>
   {/if}
-  </Panes>
+  </div>
+  </div>
 </div>
 
-<Dialog bind:open title={editing ? t('reg.edit') : t('reg.add')}>
+<Dialog bind:open title={(editing ? t('reg.edit') : t('reg.add')) + ' · ' + (reg?.name || '')}>
   <FormView fields={reg.fields} {options} bind:values bind:errors onsubmit={save}>
     {#snippet actions({ busy })}<button class="btn primary" disabled={busy}>{t('b.save')}</button><button type="button" class="btn ghost" onclick={() => (open = false)}>{t('cancel')}</button>{/snippet}
   </FormView>
@@ -86,6 +91,8 @@
 {#if labels}<Labels {labels} onclose={() => (labels = null)} />{/if}
 
 <style>
+  .panes { display: grid; grid-template-columns: 268px minmax(0, 1fr); gap: 20px; align-items: start; } .work { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  @media (max-width: 880px) { .panes { grid-template-columns: 1fr; } }
   .search { max-width: 240px; }
   .hist { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
   .hist ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }

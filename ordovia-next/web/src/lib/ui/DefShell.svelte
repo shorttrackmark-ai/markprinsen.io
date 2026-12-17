@@ -6,20 +6,25 @@
   import { t, fmtDate } from '../i18n.svelte';
   import Status from './Status.svelte';
   import Dialog from './Dialog.svelte';
+  import KindBadge from './KindBadge.svelte';
 
-  let { def = $bindable(), kind, people, departments, problems, saving, dirty, onsave, onpublish, onarchive, children, side }: {
-    def: any; kind: 'form' | 'process'; people: { id: number; name: string }[]; departments: { name: string }[];
+  let { def = $bindable(), kind, people, departments, folders = [], problems, saving, dirty, onsave, onpublish, onarchive, children, side }: {
+    def: any; kind: 'form' | 'process'; people: { id: number; name: string }[]; departments: { name: string }[]; folders?: string[];
     problems: string[]; saving: boolean; dirty: boolean;
     onsave: () => Promise<void>; onpublish: (note: string) => Promise<void>; onarchive: () => Promise<void>; children: Snippet; side?: Snippet;
   } = $props();
-  let publishOpen = $state(false), note = $state('');
+  let publishOpen = $state(false), note = $state(''), tagIn = $state('');
+  const addTag = () => { const v = tagIn.trim(); if (v && !(def.tags ||= []).some((x: string) => x.toLowerCase() === v.toLowerCase())) def.tags = [...def.tags, v]; tagIn = ''; };
+  const explain = $derived(kind === 'process' ? t('f.explainProcess') : def.kind === 'register' ? t('f.explainForm') : t('f.explainStep'));
 </script>
 
 <div class="page wide">
   <div class="page-head">
     <div class="titles"><a class="crumb" href={kind === 'form' ? '#/build/forms' : '#/build/processes'}>← {kind === 'form' ? t('b.forms') : t('b.processes')}</a>
       <input class="title-input" bind:value={def.name} aria-label={t('b.name')} />
-      <div class="row small" style="--gap:8px"><Status kind="def" status={def.status} /><span class="muted tnum">v{def.version}</span>{#if dirty || (def.dirty && def.version)}<span class="badge warn">{t('b.changed')}</span>{/if}</div>
+      <div class="row small" style="--gap:8px"><KindBadge kind="class" /><Status kind="def" status={def.status} /><span class="muted tnum">v{def.version}</span>{#if dirty || (def.dirty && def.version)}<span class="badge warn">{t('b.changed')}</span>{/if}</div>
+      <p class="muted small explain">{explain}{#if def.instances != null}
+        <a href={kind === 'process' ? '#/cases' : def.kind === 'register' ? '#/registers/' + def.id : '#/build/forms'}> {t('f.instances')}: <b>{def.instances}</b></a>{/if}</p>
     </div>
     <div class="row">
       {#if def.status === 'active'}<button class="btn ghost sm" onclick={onarchive}><Archive size={15} />{t('b.archive')}</button>{/if}
@@ -42,6 +47,10 @@
       {#if side}{@render side()}{/if}
       <div class="card pad stack">
         <label class="field"><span class="label">{t('b.description')}</span><textarea class="input" rows="2" bind:value={def.description}></textarea></label>
+        <label class="field"><span class="label">{t('f.folder')}</span><input class="input" bind:value={def.folder} list="folders" placeholder="Inkoop/Leveranciers" /><span class="help">{t('f.folderHelp')}</span></label>
+        <div class="field"><span class="label">{t('f.tags')}</span>
+          <div class="chips">{#each def.tags || [] as tg}<span class="chip on">{tg}<button type="button" aria-label="×" onclick={() => (def.tags = def.tags.filter((x: string) => x !== tg))}>×</button></span>{/each}</div>
+          <input class="input" bind:value={tagIn} placeholder={t('f.addTag')} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag(); } }} onblur={addTag} /><span class="help">{t('f.tagsHelp')}</span></div>
         <label class="field"><span class="label">{t('b.owner')}</span><select class="input" bind:value={def.owner}><option value={null}>—</option>{#each people as p}<option value={p.id}>{p.name}</option>{/each}</select></label>
         <label class="field"><span class="label">{t('b.department')}</span><select class="input" bind:value={def.department}><option value={null}>—</option>{#each departments as d}<option value={d.name}>{d.name}</option>{/each}</select></label>
         <label class="field"><span class="label">{t('b.review')}</span><input class="input" type="date" bind:value={def.review_at} /></label>
@@ -53,6 +62,7 @@
     </aside>
   </div>
 </div>
+<datalist id="folders">{#each folders as f}<option value={f}></option>{/each}</datalist>
 
 <Dialog bind:open={publishOpen} title={t('b.publish')}>
   <form class="stack" onsubmit={async (e) => { e.preventDefault(); await onpublish(note); publishOpen = false; }}>
@@ -64,6 +74,8 @@
 <style>
   .title-input { font: 680 1.55rem/1.2 var(--font); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; margin-left: -7px; width: min(640px, 100%); }
   .title-input:hover { border-color: var(--line); } .title-input:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+  .explain { max-width: 70ch; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 2px 4px 2px 10px; font: 560 12.5px var(--font); } .chip.on { background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent); } .chip button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 5px; }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
   .main-col { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
   .side-col { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 20px; }

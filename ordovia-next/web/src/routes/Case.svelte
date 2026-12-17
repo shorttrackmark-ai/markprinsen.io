@@ -2,6 +2,7 @@
   import { Clock } from 'lucide-svelte';
   import { api } from '../lib/api';
   import { t, fmtDate } from '../lib/i18n.svelte';
+  import KindBadge from '../lib/ui/KindBadge.svelte';
   import Status from '../lib/ui/Status.svelte';
   import FlowDiagram from '../lib/ui/FlowDiagram.svelte';
   import Timeline from '../lib/ui/Timeline.svelte';
@@ -18,7 +19,8 @@
   {#if failed}<div class="notice danger">{failed}</div>
   {:else if !d}<div class="skeleton" style="height:300px"></div>
   {:else}
-    <div class="page-head"><div class="titles"><a class="crumb" href="#/cases">← {t('nav.cases')}</a><h1>{d.case.process}</h1>
+    <div class="page-head"><div class="titles"><a class="crumb" href="#/cases">← {t('nav.cases')}</a><div class="row small" style="--gap:8px"><KindBadge kind="instance" /><span class="muted">{t('f.explainCases')}</span></div><h1>{d.case.title}</h1>
+      <span class="small"><KindBadge kind="class" hint={false} /> <a href={'#/handbook/' + d.case.process_id}>{d.case.process}</a> <span class="muted tnum">v{d.case.version}</span></span>
       <span class="muted">{t('case.started', { n: d.case.starter_name })} · {fmtDate(d.case.created_at, true)} · #{d.case.id}</span></div>
       <Status status={d.case.status} outcome={d.case.outcome} /></div>
 

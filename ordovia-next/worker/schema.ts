@@ -47,4 +47,11 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX ix_records_form ON records(form_id);
   CREATE INDEX ix_events_subject ON events(subject);
   `,
+  // 2: folders (a path such as "Inkoop/Leveranciers") and tags on every class (form, register, process)
+  `
+  ALTER TABLE forms ADD COLUMN folder TEXT NOT NULL DEFAULT '';
+  ALTER TABLE forms ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE processes ADD COLUMN folder TEXT NOT NULL DEFAULT '';
+  ALTER TABLE processes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+  `,
 ];

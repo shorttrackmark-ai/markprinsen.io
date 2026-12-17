@@ -161,3 +161,18 @@ describe('codes', () => {
     expect(parseCode('HELLO:WORLD').structured).toBe(false);
   });
 });
+
+import { cleanFolder, cleanTags } from '../shared/classify';
+describe('folders and tags', () => {
+  it('folders are tidy paths of at most 4 levels', () => {
+    expect(cleanFolder(' Inkoop / Leveranciers/ ')).toBe('Inkoop/Leveranciers');
+    expect(cleanFolder('a//b///c')).toBe('a/b/c');
+    expect(cleanFolder('1/2/3/4/5/6')).toBe('1/2/3/4');
+    expect(cleanFolder(null)).toBe('');
+  });
+  it('tags are unique (ignoring case), trimmed and limited', () => {
+    expect(cleanTags([' wettelijk ', 'Wettelijk', 'klant', '', 7])).toEqual(['wettelijk', 'klant', '7']);
+    expect(cleanTags('nope')).toEqual([]);
+    expect(cleanTags(Array.from({ length: 30 }, (_, i) => 't' + i))).toHaveLength(12);
+  });
+});

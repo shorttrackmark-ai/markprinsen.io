@@ -77,11 +77,12 @@
       <div class="brand"><span class="logo">O</span><span class="company">{session.company}</span>
         <button class="icon-btn close" onclick={() => (navOpen = false)} aria-label={t('close')}><X size={18} /></button></div>
       <nav aria-label="Ordovia">
+        <div class="eyebrow group first">{t('nav.work')}</div>
         {#each nav as n}
           <a href={'#' + n.href} class="nav" class:on={active(n.href, n.exact)}><n.icon size={18} strokeWidth={1.8} /><span>{n.label}</span>{#if n.badge}<b class="count">{n.badge}</b>{/if}</a>
         {/each}
         {#if session.user.admin}
-          <div class="eyebrow group">{t('nav.build')}</div>
+          <div class="eyebrow group">{t('nav.design')}</div>
           {#each build as n}
             <a href={'#' + n.href} class="nav" class:on={active(n.href)}><n.icon size={18} strokeWidth={1.8} /><span>{n.label}</span></a>
           {/each}
@@ -125,7 +126,7 @@
   .company { font-weight: 680; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .brand .close { display: none; margin-left: auto; }
   nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
-  .group { padding: 18px 10px 6px; }
+  .group { padding: 18px 10px 6px; } .group.first { padding-top: 4px; }
   .nav { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 4px; color: var(--ink-2); font-weight: 540; text-decoration: none !important; }
   .nav:hover { background: var(--surface-2); color: var(--ink); }
   .nav.on { background: var(--accent-soft); color: var(--accent-strong); }

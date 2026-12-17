@@ -132,4 +132,64 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
   const i1 = t.startCase(me(carla), incident, { title: L('Natte vloer bij de ingang', 'Wet floor at the entrance'), category: L('Veiligheid', 'Safety'), severity: 4, likelihood: 3, details: L('Bijna uitgegleden na regen.', 'Nearly slipped after rain.') }).caseId;
   t.completeTask(me(daan), taskOf(i1), { data: { cause: L('Geen mat bij de ingang', 'No mat at the entrance'), action: L('Droogloopmat plaatsen en schoonmaakrooster aanpassen', 'Place a doormat and adjust the cleaning schedule'), action_owner: carla, deadline: day(14) } });
   t.startCase(me(bram), incident, { title: L('Printer offline', 'Printer offline'), category: 'IT', severity: 1, likelihood: 2, details: L('Opnieuw opgestart, werkt weer.', 'Restarted, works again.') });
+
+  // ---- folders and tags for the three starter processes and the register
+  const place = (table: 'processes' | 'forms', id: number, folder: string, tags: string[]) => sql.run(`UPDATE ${table} SET folder = ?, tags = ? WHERE id = ?`, folder, JSON.stringify(tags), id);
+  place('processes', leave, L('HR/Verlof', 'HR/Leave'), [L('medewerkers', 'staff')]);
+  place('processes', purchase, L('Inkoop/Bestellen', 'Purchasing/Ordering'), [L('financieel', 'financial'), L('goedkeuring', 'approval')]);
+  place('processes', incident, L('Kwaliteit/Incidenten', 'Quality/Incidents'), [L('veiligheid', 'safety'), L('wettelijk', 'legal')]);
+  place('forms', supplier, L('Inkoop/Leveranciers', 'Purchasing/Suppliers'), [L('wettelijk', 'legal')]);
+
+  // ---- a fuller company: more processes (classes) in folders, more registers, so the structure shows at a realistic size
+  const simple = (name: string, folder: string, tags: string[], department: string, who: 'starter' | 'manager' | 'role', roleName?: string, instances = 0) => {
+    const body: ProcessBody = { purpose: L('Zo voeren we dit uit: ', 'How we carry this out: ') + name.toLowerCase() + '.', scope: '', startForm: null, starters: [], steps: [
+      { id: 's1', type: 'task', name: L('Uitvoeren', 'Carry out'), instructions: L('Voer de werkzaamheden uit en rond af.', 'Do the work and finish.'), assignee: who === 'role' ? { kind: 'role', role: roleName! } : { kind: who }, dueDays: 5 },
+      { id: 'end', type: 'end', name: L('Klaar', 'Done'), outcome: L('Afgerond', 'Done') }] };
+    const id = process(name, '', body, admin.id, department, 90 + Math.floor(Math.random() * 200));
+    place('processes', id, folder, tags);
+    for (let k = 0; k < instances; k++) t.startCase(me(k % 2 ? bram : carla), id, {});
+    return id;
+  };
+  const cat: [string, string, string[], string, 'starter' | 'manager' | 'role', string?, number?][] = [
+    [L('Leveranciersbeoordeling', 'Supplier assessment'), L('Inkoop/Leveranciers', 'Purchasing/Suppliers'), [L('wettelijk', 'legal')], dep.fin, 'role', role.finance, 1],
+    [L('Nieuwe leverancier aanmelden', 'Onboard a supplier'), L('Inkoop/Leveranciers', 'Purchasing/Suppliers'), [L('financieel', 'financial')], dep.fin, 'role', role.finance],
+    [L('Afwijkende levering', 'Deviating delivery'), L('Inkoop/Leveranciers', 'Purchasing/Suppliers'), [L('kwaliteit', 'quality')], dep.ops, 'manager', undefined, 2],
+    [L('Inkooporder plaatsen', 'Place a purchase order'), L('Inkoop/Bestellen', 'Purchasing/Ordering'), [L('financieel', 'financial')], dep.fin, 'starter', undefined, 2],
+    [L('Factuur controleren', 'Check an invoice'), L('Financiën/Facturen', 'Finance/Invoices'), [L('financieel', 'financial')], dep.fin, 'role', role.finance, 2],
+    [L('Declaratie indienen', 'Submit an expense claim'), L('Financiën/Facturen', 'Finance/Invoices'), [L('medewerkers', 'staff')], dep.fin, 'manager', undefined, 1],
+    [L('Kredietcontrole klant', 'Customer credit check'), L('Financiën/Debiteuren', 'Finance/Receivables'), [L('financieel', 'financial')], dep.fin, 'role', role.finance],
+    [L('Betalingsherinnering', 'Payment reminder'), L('Financiën/Debiteuren', 'Finance/Receivables'), [L('financieel', 'financial')], dep.fin, 'starter', undefined, 1],
+    [L('Nieuwe medewerker', 'New employee'), L('HR/In dienst', 'HR/Hiring'), [L('medewerkers', 'staff')], dep.board, 'manager', undefined, 1],
+    [L('Uit dienst', 'Leaving employee'), L('HR/In dienst', 'HR/Hiring'), [L('medewerkers', 'staff')], dep.board, 'manager'],
+    [L('Ziekmelding', 'Sick leave report'), L('HR/Verlof', 'HR/Leave'), [L('medewerkers', 'staff'), L('wettelijk', 'legal')], dep.board, 'manager', undefined, 1],
+    [L('Functioneringsgesprek', 'Performance review'), L('HR/Gesprekken', 'HR/Reviews'), [L('medewerkers', 'staff')], dep.board, 'manager'],
+    [L('Interne audit', 'Internal audit'), L('Kwaliteit/Audits', 'Quality/Audits'), [L('wettelijk', 'legal'), L('kwaliteit', 'quality')], dep.board, 'role', role.quality, 1],
+    [L('Klacht afhandelen', 'Handle a complaint'), L('Kwaliteit/Klachten', 'Quality/Complaints'), [L('klant', 'customer'), L('kwaliteit', 'quality')], dep.sales, 'manager', undefined, 2],
+    [L('Wijzigingsverzoek', 'Change request'), L('Kwaliteit/Wijzigingen', 'Quality/Changes'), [L('kwaliteit', 'quality')], dep.board, 'role', role.quality],
+    [L('Documentbeheer: herziening', 'Document review'), L('Kwaliteit/Wijzigingen', 'Quality/Changes'), [L('wettelijk', 'legal')], dep.board, 'role', role.quality],
+    [L('Onderhoud machine', 'Machine maintenance'), L('Operatie/Onderhoud', 'Operations/Maintenance'), [L('veiligheid', 'safety')], dep.ops, 'manager', undefined, 2],
+    [L('Storing melden', 'Report a breakdown'), L('Operatie/Onderhoud', 'Operations/Maintenance'), [L('veiligheid', 'safety')], dep.ops, 'starter', undefined, 2],
+    [L('Keuring gereedschap', 'Tool inspection'), L('Operatie/Veiligheid', 'Operations/Safety'), [L('veiligheid', 'safety'), L('wettelijk', 'legal')], dep.ops, 'manager'],
+    [L('Gevaarlijke stoffen registreren', 'Register hazardous substances'), L('Operatie/Veiligheid', 'Operations/Safety'), [L('wettelijk', 'legal')], dep.ops, 'role', role.quality],
+    [L('Goederen ontvangen', 'Receive goods'), L('Operatie/Magazijn', 'Operations/Warehouse'), [L('voorraad', 'stock')], dep.ops, 'starter', undefined, 2],
+    [L('Voorraadtelling', 'Stock count'), L('Operatie/Magazijn', 'Operations/Warehouse'), [L('voorraad', 'stock')], dep.ops, 'manager'],
+    [L('Offerte opstellen', 'Prepare a quote'), L('Verkoop/Offertes', 'Sales/Quotes'), [L('klant', 'customer')], dep.sales, 'starter', undefined, 1],
+    [L('Order verwerken', 'Process an order'), L('Verkoop/Orders', 'Sales/Orders'), [L('klant', 'customer')], dep.sales, 'starter', undefined, 2],
+    [L('Retour afhandelen', 'Handle a return'), L('Verkoop/Orders', 'Sales/Orders'), [L('klant', 'customer')], dep.sales, 'manager'],
+    [L('Privacyverzoek (AVG)', 'Privacy request (GDPR)'), L('Kwaliteit/Klachten', 'Quality/Complaints'), [L('wettelijk', 'legal'), L('klant', 'customer')], dep.board, 'role', role.quality],
+  ];
+  for (const c of cat) simple(c[0], c[1], c[2], c[3], c[4], c[5], c[6] ?? 0);
+
+  const asset = (name: string, description: string, folder: string, tags: string[], rows: [string, string][]) => {
+    const id = form(name, description, 'register', [
+      { key: 'name', label: L('Naam', 'Name'), type: 'text', required: true },
+      { key: 'code', label: L('Code (scan)', 'Code (scan)'), type: 'scan', required: true },
+      { key: 'notes', label: L('Opmerking', 'Notes'), type: 'textarea' }], admin.id, dep.ops);
+    place('forms', id, folder, tags);
+    for (const [n, code] of rows) sql.run('INSERT INTO records(form_id, version, data, created_by, created_at) VALUES (?,?,?,?,?)', id, 1, JSON.stringify({ name: n, code, notes: null }), admin.id, now());
+  };
+  asset(L('Machines', 'Machines'), L('Alle machines met hun scancode.', 'All machines with their scan code.'), L('Operatie/Onderhoud', 'Operations/Maintenance'), [L('veiligheid', 'safety')], [['Zaagmachine Z1', 'MCH-0001'], ['Kantbank K2', 'MCH-0002'], ['Compressor C1', 'MCH-0003']]);
+  asset(L('Gereedschap', 'Tools'), L('Keuringsplichtig gereedschap.', 'Tools that must be inspected.'), L('Operatie/Veiligheid', 'Operations/Safety'), [L('veiligheid', 'safety'), L('wettelijk', 'legal')], [['Boormachine B7', 'GRD-0007'], ['Slijptol S3', 'GRD-0003']]);
+  asset(L('Klanten', 'Customers'), L('Klanten met klantnummer.', 'Customers with customer number.'), L('Verkoop/Orders', 'Sales/Orders'), [L('klant', 'customer')], [['Bakkerij Smit', 'KLT-1001'], ['Van Dijk Installatie', 'KLT-1002']]);
+  asset(L('Certificaten', 'Certificates'), L('Certificaten en keurmerken.', 'Certificates and marks.'), L('Kwaliteit/Audits', 'Quality/Audits'), [L('wettelijk', 'legal')], [['ISO 9001', 'CRT-0001'], ['VCA**', 'CRT-0002']]);
 }

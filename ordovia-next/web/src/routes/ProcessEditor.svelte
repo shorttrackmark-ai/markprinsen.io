@@ -3,6 +3,7 @@
   import { Plus, ArrowUp, ArrowDown, Trash2, UserCheck, CheckCheck, Zap, Flag, X } from 'lucide-svelte';
   import type { Step, StepType, Assignee } from '$shared/model';
   import { processProblems } from '$shared/logic';
+  import { allFolders } from '../lib/folders';
   import { api, ApiError } from '../lib/api';
   import { toast } from '../lib/state.svelte';
   import { t } from '../lib/i18n.svelte';
@@ -13,7 +14,9 @@
   let { params }: { params: { id: string } } = $props();
   let def = $state<any>(null), dir = $state<any>({ people: [], departments: [], roles: [] }), forms = $state<any[]>([]);
   let sel = $state<string | null>(null), saving = $state(false), saved = $state('');
-  const snapshot = () => JSON.stringify(def && { n: def.name, d: def.description, o: def.owner, dep: def.department, r: def.review_at, p: def.purpose, s: def.scope, f: def.startForm, st: def.starters, steps: def.steps });
+  const snapshot = () => JSON.stringify(def && { n: def.name, d: def.description, o: def.owner, dep: def.department, r: def.review_at, fo: def.folder, tg: def.tags, p: def.purpose, s: def.scope, f: def.startForm, st: def.starters, steps: def.steps });
+  let folders = $state<string[]>([]);
+  Promise.all([api.get('/admin/forms'), api.get('/admin/processes')]).then(([a, b]) => (folders = allFolders([...a, ...b])));
   const load = async () => { def = await api.get(`/admin/processes/${params.id}`); def.steps ||= []; def.starters ||= []; sel ??= def.steps[0]?.id ?? null; await tick(); saved = snapshot(); };
   load();
   api.get('/directory').then(d => (dir = d));
@@ -68,7 +71,7 @@
 
 {#if !def}<div class="page"><div class="skeleton" style="height:320px"></div></div>
 {:else}
-<DefShell bind:def kind="process" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
+<DefShell {folders} bind:def kind="process" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
   <div class="card pad stack">
     <label class="field"><span class="label">{t('b.purpose')}</span><textarea class="input" rows="2" bind:value={def.purpose}></textarea></label>
     <div class="grid-2">

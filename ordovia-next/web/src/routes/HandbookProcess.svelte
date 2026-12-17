@@ -3,6 +3,7 @@
   import { api } from '../lib/api';
   import { session } from '../lib/state.svelte';
   import { t, fmtDate } from '../lib/i18n.svelte';
+  import KindBadge from '../lib/ui/KindBadge.svelte';
   import FlowDiagram from '../lib/ui/FlowDiagram.svelte';
   import { describeCond } from '../lib/describe';
 
@@ -19,7 +20,7 @@
   {:else if !h}<div class="skeleton" style="height:320px"></div>
   {:else}
     <div class="page-head">
-      <div class="titles"><a class="crumb" href="#/handbook">← {t('hb.title')}</a><h1>{h.name}</h1>
+      <div class="titles"><a class="crumb" href="#/handbook">← {t('hb.title')}</a><div class="row small" style="--gap:8px"><KindBadge kind="class" />{#if h.folder}<span class="muted">{h.folder.split('/').join(' › ')}</span>{/if}{#each h.tags || [] as tg}<span class="tg">{tg}</span>{/each}</div><h1>{h.name}</h1>
         <span class="muted small">{t('hb.version', { v: h.version })}{#if h.published}{' · '}{t('hb.published', { d: fmtDate(h.published.published_at), n: h.published.by_name || '' })}{/if}</span></div>
       <div class="row no-print">
         <button class="btn" onclick={() => window.print()}><Printer size={15} />PDF</button>
@@ -66,6 +67,7 @@
 </div>
 
 <style>
+  .tg { font-size: 11.5px; font-weight: 600; color: var(--accent-strong); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; }
   .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 18px 24px; padding: 20px; }
   .facts p { margin-top: 4px; font-weight: 520; }
   .late { color: var(--danger); }

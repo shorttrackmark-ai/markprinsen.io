@@ -8,6 +8,7 @@ import { finalize, formProblems, processProblems, enter, proceed, type CaseState
 import { KEY_RE, type Assignee, type Field, type FormBody, type ProcessBody, type Step, type Person } from '../shared/model';
 import type { MsIdentity } from './msauth';
 import { seedDemo } from './seed';
+import { cleanFolder, cleanTags } from '../shared/classify';
 
 const SESSION_DAYS = 14;
 export const TABLE = { form: 'forms', process: 'processes' } as const;
@@ -209,7 +210,7 @@ export class TenantDO extends DurableObject {
     const draft = parse<Row>(r.draft, {});
     const pub = r.version ? this.sql.value<string>('SELECT body FROM versions WHERE def = ? AND def_id = ? AND version = ?', def, r.id, r.version) : null;
     const { draft: _d, ...meta } = r;
-    return { ...meta, ...draft, dirty: !pub || JSON.stringify(parse(pub, {})) !== JSON.stringify(draft) };
+    return { ...meta, tags: parse<string[]>(r.tags, []), ...draft, dirty: !pub || JSON.stringify(parse(pub, {})) !== JSON.stringify(draft) };
   }
   lookupFor(form: FormBody): (f: Field, id: number) => Lookup | null {
     return (f, id) => {
@@ -325,8 +326,8 @@ export class TenantDO extends DurableObject {
     // ---------- everyone
     R('GET', '/home', (c) => {
       const me = c.me!;
-      const startable = this.sql.all<Row>("SELECT id, name, description, department FROM processes WHERE status = 'active' ORDER BY name").filter(p => {
-        const body = this.published<ProcessBody>('process', p.id as number);
+      const startable = this.sql.all<Row>("SELECT id, name, description, department, folder, tags FROM processes WHERE status = 'active' ORDER BY name").map(p => ({ ...p, tags: parse<string[]>(p.tags, []) as string[] })).filter(p => {
+        const body = this.published<ProcessBody>('process', (p as Row).id as number);
         return body && (!body.starters.length || me.admin || me.roles.some(r => body.starters.map(s => s.toLowerCase()).includes(r.toLowerCase())));
       });
       const mine = this.sql.all('SELECT c.id, c.title, c.status, c.outcome, c.created_at, p.name AS process FROM cases c JOIN processes p ON p.id = c.process_id WHERE c.starter = ? ORDER BY c.id DESC LIMIT 8', me.id);
@@ -402,11 +403,11 @@ export class TenantDO extends DurableObject {
     R('GET', '/cases', (c) => {
       const scope = c.url.searchParams.get('scope') || 'mine';
       const status = c.url.searchParams.get('status');
-      const rows = this.sql.all<Row>(`SELECT c.id, c.title, c.status, c.outcome, c.created_at, c.closed_at, c.starter, c.data, p.name AS process, pe.name AS starter_name
+      const rows = this.sql.all<Row>(`SELECT c.id, c.title, c.status, c.outcome, c.created_at, c.closed_at, c.starter, c.data, c.version, c.process_id, p.name AS process, p.folder AS folder, p.tags AS tags, pe.name AS starter_name
         FROM cases c JOIN processes p ON p.id = c.process_id JOIN people pe ON pe.id = c.starter ${status ? 'WHERE c.status = ?' : ''} ORDER BY c.id DESC LIMIT 500`, ...(status ? [status] : []));
       const me = c.me!;
       const visible = scope === 'all' && me.admin ? rows : rows.filter(r => this.canSeeCase(me, r));
-      return visible.map(({ data: _d, ...r }) => r);
+      return visible.map(({ data: _d, ...r }) => ({ ...r, tags: parse<string[]>(r.tags, []) }));
     });
     R('GET', '/cases/:id', (c, p) => {
       const cs = this.sql.one<Row>('SELECT c.*, p.name AS process, pe.name AS starter_name FROM cases c JOIN processes p ON p.id = c.process_id JOIN people pe ON pe.id = c.starter WHERE c.id = ?', Number(p.id));
@@ -419,24 +420,25 @@ export class TenantDO extends DurableObject {
     });
 
     // ---------- handbook (everyone): what runs is what is documented
-    R('GET', '/handbook', () => this.sql.all<Row>("SELECT p.id, p.name, p.description, p.version, p.review_at, p.department, pe.name AS owner FROM processes p LEFT JOIN people pe ON pe.id = p.owner WHERE p.status = 'active' ORDER BY p.department, p.name")
-      .map(r => ({ ...r, purpose: this.published<ProcessBody>('process', r.id as number)?.purpose || '' })));
+    R('GET', '/handbook', () => this.sql.all<Row>("SELECT p.id, p.name, p.description, p.version, p.review_at, p.department, p.folder, p.tags, pe.name AS owner, (SELECT count(*) FROM cases c WHERE c.process_id = p.id) AS instances, (SELECT count(*) FROM cases c WHERE c.process_id = p.id AND c.status = 'open') AS running FROM processes p LEFT JOIN people pe ON pe.id = p.owner WHERE p.status = 'active' ORDER BY p.folder, p.name")
+      .map(r => ({ ...r, tags: parse<string[]>(r.tags, []), purpose: this.published<ProcessBody>('process', r.id as number)?.purpose || '' })));
     R('GET', '/handbook/:id', (_c, p) => {
-      const r = this.sql.one<Row>("SELECT p.id, p.name, p.description, p.version, p.review_at, p.department, p.updated_at, pe.name AS owner FROM processes p LEFT JOIN people pe ON pe.id = p.owner WHERE p.id = ? AND p.status = 'active'", Number(p.id));
+      const r = this.sql.one<Row>("SELECT p.id, p.name, p.description, p.version, p.review_at, p.department, p.folder, p.tags, p.updated_at, pe.name AS owner FROM processes p LEFT JOIN people pe ON pe.id = p.owner WHERE p.id = ? AND p.status = 'active'", Number(p.id));
       need(r);
       const body = this.published<ProcessBody>('process', Number(p.id))!;
       const formName = (id?: number | null) => (id ? this.sql.value<string>('SELECT name FROM forms WHERE id = ?', id) : null);
       const published = this.sql.one<Row>("SELECT v.published_at, v.note, pe.name AS by_name FROM versions v LEFT JOIN people pe ON pe.id = v.published_by WHERE def = 'process' AND def_id = ? AND version = ?", Number(p.id), body.version);
-      return { ...r, ...body, published, startFormName: formName(body.startForm), fields: this.caseFields(body),
+      return { ...r, tags: parse<string[]>(r!.tags, []), ...body, published, startFormName: formName(body.startForm), fields: this.caseFields(body),
         steps: body.steps.map(s => ({ ...s, who: s.type === 'task' || s.type === 'approval' ? this.assigneeLabel(s.assignee, lang()) : null, formName: formName(s.formId) })),
         stats: this.sql.one("SELECT count(*) AS cases, sum(status = 'open') AS open, round(avg(julianday(closed_at) - julianday(created_at)), 1) AS days FROM cases WHERE process_id = ?", Number(p.id)) };
     });
 
     // ---------- registers (records that live on: suppliers, machines …)
-    R('GET', '/registers', () => this.sql.all("SELECT f.id, f.name, f.description, (SELECT count(*) FROM records r WHERE r.form_id = f.id) AS count FROM forms f WHERE f.kind = 'register' AND f.status = 'active' ORDER BY f.name"));
+    R('GET', '/registers', () => this.sql.all<Row>("SELECT f.id, f.name, f.description, f.folder, f.tags, (SELECT count(*) FROM records r WHERE r.form_id = f.id) AS count FROM forms f WHERE f.kind = 'register' AND f.status = 'active' ORDER BY f.folder, f.name").map(r => ({ ...r, tags: parse<string[]>(r.tags, []) })));
     R('GET', '/registers/:id', (_c, p) => {
-      const meta = this.sql.one<Row>("SELECT id, name, description FROM forms WHERE id = ? AND kind = 'register' AND status = 'active'", Number(p.id));
+      const meta = this.sql.one<Row>("SELECT id, name, description, folder, tags, version FROM forms WHERE id = ? AND kind = 'register' AND status = 'active'", Number(p.id));
       need(meta);
+      meta!.tags = parse<string[]>(meta!.tags, []);
       const f = this.published<FormBody>('form', Number(p.id))!;
       const records = this.sql.all<Row>('SELECT r.id, r.data, r.created_at, r.updated_at, pe.name AS by_name FROM records r LEFT JOIN people pe ON pe.id = r.created_by WHERE form_id = ? ORDER BY r.id DESC', Number(p.id)).map(r => ({ ...r, data: parse(r.data, {}) }));
       return { ...meta, fields: f.fields, records };
@@ -477,12 +479,13 @@ export class TenantDO extends DurableObject {
     // ================================================================ building (admin)
     for (const def of ['form', 'process'] as const) {
       const table = TABLE[def];
-      R('GET', `/admin/${table}`, () => this.sql.all<Row>(`SELECT d.*, pe.name AS owner_name FROM ${table} d LEFT JOIN people pe ON pe.id = d.owner ORDER BY d.status = 'archived', d.name`).map(r => this.defRow(def, r)), { admin: true });
+      R('GET', `/admin/${table}`, () => this.sql.all<Row>(`SELECT d.*, pe.name AS owner_name, ${def === 'process' ? '(SELECT count(*) FROM cases c WHERE c.process_id = d.id)' : "(SELECT count(*) FROM records r WHERE r.form_id = d.id AND d.kind = 'register')"} AS instances FROM ${table} d LEFT JOIN people pe ON pe.id = d.owner ORDER BY d.status = 'archived', d.name`).map(r => this.defRow(def, r)), { admin: true });
       R('GET', `/admin/${table}/:id`, (_c, p) => {
         const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
         need(r);
         const versions = this.sql.all("SELECT v.version, v.note, v.published_at, pe.name AS by_name FROM versions v LEFT JOIN people pe ON pe.id = v.published_by WHERE def = ? AND def_id = ? ORDER BY version DESC", def, Number(p.id));
-        return { ...this.defRow(def, r!), versions, problems: this.problems(def, parse(r!.draft, {})) };
+        const instances = def === 'process' ? this.sql.value<number>('SELECT count(*) FROM cases WHERE process_id = ?', Number(p.id)) : (r!.kind === 'register' ? this.sql.value<number>('SELECT count(*) FROM records WHERE form_id = ?', Number(p.id)) : null);
+        return { ...this.defRow(def, r!), instances, versions, problems: this.problems(def, parse(r!.draft, {})) };
       }, { admin: true });
       R('POST', `/admin/${table}`, async (c) => {
         const b = await c.body();
@@ -502,10 +505,11 @@ export class TenantDO extends DurableObject {
         const draft = def === 'form' ? { fields: Array.isArray(b.fields) ? b.fields : [] } : {
           purpose: String(b.purpose || ''), scope: String(b.scope || ''), startForm: b.startForm ? Number(b.startForm) : null,
           starters: Array.isArray(b.starters) ? b.starters.map(String) : [], steps: Array.isArray(b.steps) ? b.steps : [] };
+        const folder = cleanFolder(b.folder), tags = cleanTags(b.tags);
         const review = typeof b.review_at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.review_at) ? b.review_at : null;
         this.sql.tx(() => {
-          this.sql.run(`UPDATE ${table} SET name = ?, description = ?, owner = ?, department = ?, review_at = ?, ${def === 'form' ? 'kind = ?, ' : ''}draft = ?, updated_at = ? WHERE id = ?`,
-            String(b.name || r!.name).slice(0, 120), String(b.description || ''), b.owner ? Number(b.owner) : null, b.department || null, review,
+          this.sql.run(`UPDATE ${table} SET name = ?, description = ?, owner = ?, department = ?, review_at = ?, folder = ?, tags = ?, ${def === 'form' ? 'kind = ?, ' : ''}draft = ?, updated_at = ? WHERE id = ?`,
+            String(b.name || r!.name).slice(0, 120), String(b.description || ''), b.owner ? Number(b.owner) : null, b.department || null, review, folder, JSON.stringify(tags),
             ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now(), r!.id);
         });
         return { ok: true, problems: this.problems(def, draft) };
