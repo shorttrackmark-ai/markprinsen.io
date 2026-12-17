@@ -1,54 +1,82 @@
 <script lang="ts">
-  // The overview of a folder (or of everything): processes and classes in one sortable table. The menu on the left is the tree.
-  import { Workflow, Database } from 'lucide-svelte';
-  import { api } from '../lib/api';
-  import { route, go, session } from '../lib/state.svelte';
+  // One flat list: all processes (or all registers) in one sortable table. The afdeling (department) is only a filter here.
+  import { Workflow, Database, Plus } from 'lucide-svelte';
+  import { api, ApiError } from '../lib/api';
+  import { route, go, session, toast } from '../lib/state.svelte';
   import { t } from '../lib/i18n.svelte';
   import { sorted, toggle, mark, type Sort } from '../lib/sort';
-  import { inFolder, folderOf, allTags } from '../lib/folders';
-  import KindBadge from '../lib/ui/KindBadge.svelte';
+  import { inFolder, folderOf, allTags, allFolders } from '../lib/folders';
+  import { ordered, pad, type UnitRow } from '../lib/units';
+  import Dialog from '../lib/ui/Dialog.svelte';
   let list = $state<any[] | null>(null), q = $state(''), tag = $state(''), sort = $state<Sort>({ key: 'name', dir: 1 });
-  api.get('/nav').then(r => (list = r));
-  const folder = $derived(route.query.get('folder') || '');
+  const load = () => api.get('/nav').then(r => (list = r));
+  load();
+  const kind = $derived<'process' | 'class'>(route.path.startsWith('/registers') || route.path.startsWith('/build/forms') ? 'class' : 'process');
+  let folder = $state(route.query.get('folder') || '');
   const href = (i: any) => '/' + (i.type === 'process' ? (i.status === 'active' ? 'handbook/' : 'build/processes/') : i.status === 'active' ? 'registers/' : 'build/forms/') + i.id;
-  const scoped = $derived((list || []).filter(i => inFolder(i, folder)));
+  const ofKind = $derived((list || []).filter(i => i.type === kind));
+  const folders = $derived(allFolders(ofKind));
+  const scoped = $derived(ofKind.filter(i => inFolder(i, folder)));
   const rows = $derived(sorted(scoped.filter(i => (!tag || i.tags.includes(tag)) && (!q || (i.name + ' ' + i.tags.join(' ')).toLowerCase().includes(q.toLowerCase()))), sort));
   const th = (k: string) => (sort = toggle(sort, k));
+  const canBuild = $derived(!!(session.user?.admin || session.user?.builder));
+
+  let creating = $state(false), name = $state(''), unit = $state<number | null>(null), unitList = $state<UnitRow[]>([]);
+  const unitOptions = $derived(ordered(unitList.filter(u => u.kind === 'department')));
+  const openCreate = () => { name = ''; unit = null; creating = true; api.get<UnitRow[]>('/units').then(u => (unitList = u)); };
+  async function create(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      const r = kind === 'process' ? await api.post('/admin/processes', { name, unit }) : await api.post('/admin/forms', { name, kind: 'register', unit });
+      creating = false; go(kind === 'process' ? '/build/processes/' + r.id : '/build/forms/' + r.id);
+    } catch (x) { toast(x instanceof ApiError ? t('err.required') : t('err.server'), 'danger'); }
+  }
 </script>
 
 <div class="page wide">
   <div class="page-head"><div class="titles">
-    <h1>{folder ? folder.split('/').join(' › ') : t('br.title')}</h1>
-    <p class="muted">{t('br.lead')}</p></div>
-    <input class="input" style="width:220px" type="search" placeholder={t('search')} bind:value={q} aria-label={t('search')} /></div>
+    <h1>{kind === 'process' ? t('nav.processes') : t('nav.registers')}</h1>
+    <p class="muted">{kind === 'process' ? t('ls.processLead') : t('ls.registerLead')}</p></div>
+    {#if kind === 'process'}<a class="btn ghost sm" href="#/cases">{t('nav.cases')}</a>{/if}
+    {#if canBuild}<button class="btn primary sm" onclick={openCreate}><Plus size={15} />{kind === 'process' ? t('b.newProcess') : t('ls.newRegister')}</button>{/if}</div>
+  <div class="row" style="--gap:10px">
+    <input class="input" style="width:220px" type="search" placeholder={t('search')} bind:value={q} aria-label={t('search')} />
+    {#if folders.length}<select class="input" style="width:auto" bind:value={folder} aria-label={t('ls.dept')}><option value="">{t('ls.allDepts')}</option>{#each folders as f}<option value={f}>{pad(f.split('/').length - 1)}{f.split('/').pop()}</option>{/each}</select>{/if}
+  </div>
   {#if !list}<div class="skeleton" style="height:240px"></div>
   {:else}
     {#if allTags(scoped).length}
       <div class="chips"><button class="chip" class:on={!tag} onclick={() => (tag = '')}>{t('f.every')}</button>{#each allTags(scoped) as [name, n]}<button class="chip" class:on={tag === name} onclick={() => (tag = tag === name ? '' : name)}>{name}<b>{n}</b></button>{/each}</div>
     {/if}
-    <div class="card table-wrap">
+    <div class="table-wrap">
       <table class="table">
         <thead><tr>
           <th><button class="sorth" onclick={() => th('name')}>{t('b.name')}{mark(sort, 'name')}</button></th>
-          <th class="hide-s"><button class="sorth" onclick={() => th('type')}>{t('b.kind')}{mark(sort, 'type')}</button></th>
-          <th class="hide-s"><button class="sorth" onclick={() => th('folder')}>{t('f.folder')}{mark(sort, 'folder')}</button></th>
-          <th class="hide-s"><button class="sorth" onclick={() => th('running')}>{t('f.instances')}{mark(sort, 'running')}</button></th></tr></thead>
+          <th class="hide-s"><button class="sorth" onclick={() => th('folder')}>{t('ls.dept')}{mark(sort, 'folder')}</button></th>
+          <th class="hide-s"><button class="sorth" onclick={() => th('running')}>{kind === 'process' ? t('tab.cases') : t('f.instances')}{mark(sort, 'running')}</button></th></tr></thead>
         <tbody>
           {#each rows as i (i.type + i.id)}
             <tr class="click" onclick={() => go(href(i))}>
               <td><div class="row" style="--gap:10px"><span class="ic">{#if i.type === 'process'}<Workflow size={16} />{:else}<Database size={16} />{/if}</span>
-                <a href={'#' + href(i)}><b>{i.name}</b></a>{#each i.tags as tg}<span class="tag">{tg}</span>{/each}{#if i.status !== 'active' && session.user?.admin}<span class="badge warn">{t('nav.draft')}</span>{/if}</div></td>
-              <td class="hide-s">{i.type === 'process' ? t('br.process') : t('br.class')}</td>
+                <a href={'#' + href(i)}><b>{i.name}</b></a>{#each i.tags as tg}<span class="tag">{tg}</span>{/each}{#if i.status !== 'active' && canBuild}<span class="badge warn">{t('nav.draft')}</span>{/if}</div></td>
               <td class="hide-s muted small">{folderOf(i).split('/').join(' › ') || '–'}</td>
               <td class="hide-s tnum">{#if i.type === 'process'}{i.running ? t('f.running', { n: i.running }) : '–'}{:else}{i.count}{/if}</td>
             </tr>
           {/each}
-          {#if !rows.length}<tr><td colspan="4" class="muted center">{t('f.empty')}</td></tr>{/if}
+          {#if !rows.length}<tr><td colspan="3" class="muted center">{t('f.empty')}</td></tr>{/if}
         </tbody>
       </table>
     </div>
   {/if}
 </div>
+
+<Dialog bind:open={creating} title={kind === 'process' ? t('b.newProcess') : t('ls.newRegister')}>
+  <form class="stack" onsubmit={create}>
+    <label class="field"><span class="label">{t('b.name')}</span><input class="input" bind:value={name} required /></label>
+    <label class="field"><span class="label">{t('unit.pick')}</span><select class="input" bind:value={unit} required={!session.user?.admin}><option value={null}>{t('unit.nopick')}</option>{#each unitOptions as u}<option value={u.id}>{pad(u.depth)}{u.name}</option>{/each}</select></label>
+    <div class="row"><button class="btn primary">{t('b.new')}</button></div>
+  </form>
+</Dialog>
 
 <style>
   .center { text-align: center; padding: 24px; }

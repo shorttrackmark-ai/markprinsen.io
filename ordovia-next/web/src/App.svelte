@@ -1,11 +1,10 @@
 <script lang="ts">
   import { onMount, type Component } from 'svelte';
-  import { Inbox, FolderKanban, Users, ShieldCheck, Settings, LogOut, Menu, X, Sun, Moon, Layers } from 'lucide-svelte';
+  import { Inbox, Workflow, Database, Users, ShieldCheck, Settings, LogOut, Menu, X, Sun, Moon, Layers } from 'lucide-svelte';
   import { session, loadSession, route, match, toasts } from './lib/state.svelte';
   import { t } from './lib/i18n.svelte';
   import { api } from './lib/api';
   import Login from './routes/Login.svelte';
-  import NavTree from './lib/ui/NavTree.svelte';
 
   // Screens are loaded on demand, so the first paint stays small.
   const routes: [string, () => Promise<{ default: Component<any> }>, boolean?][] = [
@@ -55,14 +54,15 @@
 
   async function signOut() { await api.post('/auth/logout').catch(() => {}); session.user = null; location.hash = '#/'; }
 
+  // five places: your work, the processes, the registers, the organisation, the company map
+  const isReg = (p: string) => p.startsWith('/registers') || p.startsWith('/build/forms');
+  const isProc = (p: string) => p.startsWith('/handbook') || p.startsWith('/build/processes') || p.startsWith('/cases') || p.startsWith('/start');
   const nav = $derived([
-    { href: '/', icon: Inbox, label: t('nav.home'), badge: session.openTasks, exact: true },
-    { href: '/cases', icon: FolderKanban, label: t('nav.cases') },
-    { href: '/map', icon: Layers, label: t('nav.map') },
-  ]);
-  const build = $derived([
-    { href: '/org', icon: Users, label: t('nav.org') },
-    { href: '/assurance', icon: ShieldCheck, label: t('nav.assurance') },
+    { href: '/', icon: Inbox, label: t('nav.home'), badge: session.openTasks, on: route.path === '/' || route.path.startsWith('/task') },
+    { href: '/handbook', icon: Workflow, label: t('nav.processes'), on: isProc(route.path) },
+    { href: '/registers', icon: Database, label: t('nav.registers'), on: isReg(route.path) },
+    ...(session.user?.admin ? [{ href: '/org', icon: Users, label: t('nav.org'), on: route.path.startsWith('/org') }] : []),
+    { href: '/map', icon: Layers, label: t('nav.map'), on: route.path.startsWith('/map') },
   ]);
   const active = (href: string, exact = false) => (exact ? route.path === href : route.path === href || route.path.startsWith(href + '/'));
   const initials = (n: string) => n.split(/\s+/).filter(Boolean).map(s => s[0]).slice(0, 2).join('').toUpperCase();
@@ -79,20 +79,14 @@
         <button class="icon-btn close" onclick={() => (navOpen = false)} aria-label={t('close')}><X size={18} /></button></div>
       <nav aria-label="Ordovia">
         {#each nav as n}
-          <a href={'#' + n.href} class="nav" class:on={active(n.href, n.exact)}><n.icon size={18} strokeWidth={1.8} /><span>{n.label}</span>{#if n.badge}<b class="count">{n.badge}</b>{/if}</a>
+          <a href={'#' + n.href} class="nav" class:on={n.on}><n.icon size={18} strokeWidth={1.8} /><span>{n.label}</span>{#if n.badge}<b class="count">{n.badge}</b>{/if}</a>
         {/each}
-        <NavTree />
-        {#if session.user.admin}
-          <div class="eyebrow group">{t('nav.manage')}</div>
-          {#each build as n}
-            <a href={'#' + n.href} class="nav" class:on={active(n.href)}><n.icon size={18} strokeWidth={1.8} /><span>{n.label}</span></a>
-          {/each}
-        {/if}
       </nav>
       <div class="me">
         <a href="#/settings" class="who" class:on={active('/settings')}><span class="avatar">{initials(session.user.name)}</span>
           <span class="who-text"><b>{session.user.name}</b><small>{session.user.department || session.user.email}</small></span><Settings size={16} /></a>
         <div class="row tools">
+          {#if session.user.admin}<a class="icon-btn" href="#/assurance" title={t('nav.assurance')} aria-label={t('nav.assurance')}><ShieldCheck size={17} /></a>{/if}
           <button class="icon-btn" onclick={toggleTheme} title={t('nav.theme')} aria-label={t('nav.theme')}><Sun size={17} class="sun" /><Moon size={17} class="moon" /></button>
           <button class="btn ghost sm" onclick={signOut}><LogOut size={15} />{t('nav.signout')}</button>
         </div>
