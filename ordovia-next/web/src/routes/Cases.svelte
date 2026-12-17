@@ -4,24 +4,26 @@
   import { t, fmtDate } from '../lib/i18n.svelte';
   import { sorted, toggle, mark, type Sort } from '../lib/sort';
   import Status from '../lib/ui/Status.svelte';
-  import Panes from '../lib/ui/Panes.svelte';
-  import KindBadge from '../lib/ui/KindBadge.svelte';
+    import KindBadge from '../lib/ui/KindBadge.svelte';
 
+  /** set when shown as the Cases tab of one process */
+  let { processId = '' }: { processId?: string } = $props();
   let scope = $state<'mine' | 'all'>('mine'), status = $state(''), q = $state(''), proc = $state(''), sort = $state<Sort>({ key: 'id', dir: -1 });
   let rows = $state<any[] | null>(null);
-  $effect(() => { rows = null; proc = ''; api.get(`/cases?scope=${scope}${status ? '&status=' + status : ''}`).then(r => (rows = r)); });
-  const groups = $derived.by(() => { const m = new Map<string, number>(); for (const r of rows || []) m.set(r.process, (m.get(r.process) || 0) + 1); return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'nl')).map(([key, count]) => ({ key, label: key, count })); });
-  const shown = $derived(sorted((rows || []).filter(r => (!proc || r.process === proc) && (!q || (r.title + ' ' + r.process + ' ' + (r.outcome || '') + ' ' + r.starter_name).toLowerCase().includes(q.toLowerCase()))), sort));
+  $effect(() => { rows = null; api.get(`/cases?scope=${scope}${status ? '&status=' + status : ''}`).then(r => (rows = r)); });
+  const procs = $derived([...new Set((rows || []).map(r => r.process as string))].sort((a, b) => a.localeCompare(b, 'nl')));
+  const shown = $derived(sorted((rows || []).filter(r => (processId ? String(r.process_id) === processId : !proc || r.process === proc) && (!q || (r.title + ' ' + r.process + ' ' + (r.outcome || '') + ' ' + r.starter_name).toLowerCase().includes(q.toLowerCase()))), sort));
   const th = (k: string) => (sort = toggle(sort, k));
 </script>
 
 <div class="page wide">
   <div class="page-head"><div class="titles"><h1>{t('nav.cases')}</h1><p class="small muted"><KindBadge kind="instance" /> {t('f.explainCases')}</p></div>
+    {#if !processId}<select class="input" style="width:auto;max-width:260px" bind:value={proc} aria-label={t('f.class')}><option value="">{t('f.allProcesses')}</option>{#each procs as p}<option value={p}>{p}</option>{/each}</select>{/if}
+    <input class="input" style="width:200px" type="search" placeholder={t('search')} bind:value={q} aria-label={t('search')} />
     <div class="row">
       {#if session.user?.admin}<div class="seg"><button class:on={scope === 'mine'} onclick={() => (scope = 'mine')}>{t('case.mine')}</button><button class:on={scope === 'all'} onclick={() => (scope = 'all')}>{t('case.all')}</button></div>{/if}
       <div class="seg">{#each ['', 'open', 'done', 'stuck'] as s}<button class:on={status === s} onclick={() => (status = s)}>{s ? t('case.status.' + s) : t('f.every')}</button>{/each}</div>
     </div></div>
-  <Panes title={t('f.classPane')} {groups} bind:selected={proc} bind:q allLabel={t('f.allProcesses')}>
     <div class="card table-wrap">
       <table class="table">
         <thead><tr>
@@ -39,7 +41,6 @@
         </tbody>
       </table>
     </div>
-  </Panes>
 </div>
 
 <style>

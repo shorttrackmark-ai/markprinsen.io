@@ -2,29 +2,36 @@
   import { tick } from 'svelte';
   import { Plus, ArrowUp, ArrowDown, Trash2, UserCheck, CheckCheck, Zap, Flag, X } from 'lucide-svelte';
   import type { Step, StepType, Assignee } from '$shared/model';
-  import { processProblems } from '$shared/logic';
+  import { processProblems, formProblems } from '$shared/logic';
   import { allFolders } from '../lib/folders';
   import { api, ApiError } from '../lib/api';
-  import { toast } from '../lib/state.svelte';
+  import { toast, rev } from '../lib/state.svelte';
   import { t } from '../lib/i18n.svelte';
   import DefShell from '../lib/ui/DefShell.svelte';
   import RuleEditor from '../lib/ui/RuleEditor.svelte';
   import FlowDiagram from '../lib/ui/FlowDiagram.svelte';
+  import FieldsEditor from '../lib/ui/FieldsEditor.svelte';
 
   let { params }: { params: { id: string } } = $props();
   let def = $state<any>(null), dir = $state<any>({ people: [], departments: [], roles: [] }), forms = $state<any[]>([]);
   let sel = $state<string | null>(null), saving = $state(false), saved = $state('');
-  const snapshot = () => JSON.stringify(def && { n: def.name, d: def.description, o: def.owner, dep: def.department, r: def.review_at, fo: def.folder, tg: def.tags, p: def.purpose, s: def.scope, f: def.startForm, st: def.starters, steps: def.steps });
+  const snapshot = () => JSON.stringify(def && { n: def.name, d: def.description, o: def.owner, dep: def.department, r: def.review_at, fo: def.folder, tg: def.tags, p: def.purpose, s: def.scope, f: def.startForm, st: def.starters, steps: def.steps, of: ownedUsed().map(f => [f.id, f.fields]) });
   let folders = $state<string[]>([]);
-  Promise.all([api.get('/admin/forms'), api.get('/admin/processes')]).then(([a, b]) => (folders = allFolders([...a, ...b])));
-  const load = async () => { def = await api.get(`/admin/processes/${params.id}`); def.steps ||= []; def.starters ||= []; sel ??= def.steps[0]?.id ?? null; await tick(); saved = snapshot(); };
+  const load = async () => {
+    const [fs, ps, d] = await Promise.all([api.get('/admin/forms'), api.get('/admin/processes'), api.get(`/admin/processes/${params.id}`)]);
+    forms = fs; folders = allFolders([...fs, ...ps]); def = d; def.steps ||= []; def.starters ||= []; sel ??= def.steps[0]?.id ?? null; await tick(); saved = snapshot();
+  };
   load();
   api.get('/directory').then(d => (dir = d));
-  api.get('/admin/forms').then(f => (forms = f));
+  /** the forms made inside this process, in use by its start or steps */
+  const ownedUsed = () => { if (!def) return [] as any[]; const ids = new Set([def.startForm, ...def.steps.map((s: Step) => s.formId)].filter(Boolean)); return forms.filter(f => ids.has(f.id) && f.owner_process === Number(params.id)); };
+  let editForm = $state<number | null>(null);
+  const editing = $derived(forms.find(f => f.id === editForm));
+  const registers = $derived(forms.filter(f => f.kind === 'register' && f.status === 'active'));
 
   const dirty = $derived(!!def && snapshot() !== saved);
-  const stepForms = $derived(forms.filter(f => f.kind === 'step' && f.status !== 'archived'));
-  const problems = $derived(def ? processProblems(def, forms.map(f => ({ id: f.id, status: f.status, fields: f.fields || [] }))) : []);
+  const stepForms = $derived(forms.filter(f => f.kind === 'step' && !f.owner_process && f.status !== 'archived'));
+  const problems = $derived(def ? [...processProblems(def, forms.map(f => ({ id: f.id, status: f.owner_process ? 'active' : f.status, fields: f.fields || [] }))), ...ownedUsed().flatMap(f => formProblems({ kind: 'step', fields: f.fields || [] }).map(p => `${f.name}: ${p}`))] : []);
   const step = $derived(def?.steps.find((s: Step) => s.id === sel) as Step | undefined);
   const idx = $derived(def ? def.steps.findIndex((s: Step) => s.id === sel) : -1);
   const icons = { task: UserCheck, approval: CheckCheck, automation: Zap, end: Flag } as const;
@@ -56,18 +63,43 @@
   }
   const toggleStarter = (r: string, on: boolean) => { def.starters = on ? [...def.starters, r] : def.starters.filter((x: string) => x !== r); };
 
+  async function makeForm(setId: (id: number | null) => void, name: string, copyFrom?: number) {
+    try {
+      const r = await api.post('/admin/forms', { name, owner_process: Number(params.id), ...(copyFrom ? { copy_from: copyFrom } : {}) });
+      const f = await api.get(`/admin/forms/${r.id}`); f.fields ||= []; forms = [...forms, f]; setId(r.id); editForm = r.id;
+    } catch { toast(t('err.server'), 'danger'); }
+  }
+  const forget = (setId: (id: number | null) => void) => { setId(null); editForm = null; };
+
   async function save() {
     saving = true;
-    try { await api.put(`/admin/processes/${params.id}`, def); saved = snapshot(); toast(t('b.saved')); }
+    try { for (const f of ownedUsed()) await api.put(`/admin/forms/${f.id}`, f); await api.put(`/admin/processes/${params.id}`, def); saved = snapshot(); toast(t('b.saved')); }
     catch (e) { toast(t('err.' + (e as ApiError).code), 'danger'); } finally { saving = false; }
   }
   async function publish(note: string) {
     await save();
-    try { const r = await api.post(`/admin/processes/${params.id}/publish`, { note }); toast(t('b.published', { v: r.version })); await load(); }
+    try { const r = await api.post(`/admin/processes/${params.id}/publish`, { note }); toast(t('b.published', { v: r.version })); rev.n++; await load(); }
     catch (e) { toast((e as ApiError).problems?.[0] || t('err.server'), 'danger'); }
   }
-  async function archive() { await api.post(`/admin/processes/${params.id}/archive`); await load(); }
+  async function archive() { await api.post(`/admin/processes/${params.id}/archive`); rev.n++; await load(); }
 </script>
+
+{#snippet formBox(id: number | null, setId: (id: number | null) => void, title: string, name: string)}
+  {@const f = forms.find(x => x.id === id)}
+  <div class="field"><span class="label">{title}</span>
+    {#if f && f.owner_process}
+      <div class="row small" style="--gap:8px"><b>{t('fm.fields', { n: (f.fields || []).filter((x: any) => x.type !== 'section').length })}</b><span class="spacer"></span>
+        <button class="btn sm" onclick={() => (editForm = editForm === f.id ? null : f.id)}>{editForm === f.id ? t('fm.close') : t('fm.edit')}</button>
+        <button class="btn ghost sm" onclick={() => forget(setId)}>{t('fm.remove')}</button></div>
+    {:else if f}
+      <div class="row small" style="--gap:8px"><span>{f.name}</span><span class="muted">· {t('fm.shared')}</span><span class="spacer"></span>
+        <button class="btn sm" onclick={() => makeForm(setId, name, f.id)}>{t('fm.copy')}</button><button class="btn ghost sm" onclick={() => forget(setId)}>{t('fm.remove')}</button></div>
+    {:else}
+      <div class="row small" style="--gap:8px"><button class="btn sm" onclick={() => makeForm(setId, name)}><Plus size={13} />{t('fm.make')}</button>
+        {#if stepForms.length}<select class="input slim" onchange={(e) => { const v = Number(e.currentTarget.value); if (v) setId(v); }}><option value="">{t('fm.existing')}</option>{#each stepForms as x}<option value={x.id}>{x.name}</option>{/each}</select>{/if}</div>
+    {/if}
+  </div>
+{/snippet}
 
 {#if !def}<div class="page"><div class="skeleton" style="height:320px"></div></div>
 {:else}
@@ -76,7 +108,7 @@
     <label class="field"><span class="label">{t('b.purpose')}</span><textarea class="input" rows="2" bind:value={def.purpose}></textarea></label>
     <div class="grid-2">
       <label class="field"><span class="label">{t('b.scope')}</span><input class="input" bind:value={def.scope} /></label>
-      <label class="field"><span class="label">{t('b.startForm')}</span><select class="input" bind:value={def.startForm}><option value={null}>{t('b.none')}</option>{#each stepForms as f}<option value={f.id}>{f.name}{f.status === 'draft' ? ' (' + t('b.status.draft') + ')' : ''}</option>{/each}</select></label>
+      {@render formBox(def.startForm, (id) => (def.startForm = id), t('fm.ofStart'), t('b.startForm'))}
     </div>
     <div class="field"><span class="label">{t('b.starters')}</span>
       <div class="choices">{#each dir.roles as r}<label class="choice"><input type="checkbox" checked={def.starters.includes(r)} onchange={(e) => toggleStarter(r, e.currentTarget.checked)} />{r}</label>{/each}</div>
@@ -123,7 +155,7 @@
           </div>
           <div class="grid-2">
             {#if step.type === 'task'}
-              <label class="field"><span class="label">{t('b.step.form')}</span><select class="input" bind:value={step.formId}><option value={null}>{t('b.none')}</option>{#each stepForms as f}<option value={f.id}>{f.name}</option>{/each}</select></label>
+              {@render formBox(step.formId ?? null, (id) => (step!.formId = id), t('b.step.form'), step.name)}
             {/if}
             <label class="field"><span class="label">{t('b.step.due')}</span><input class="input" type="number" min="0" value={step.dueDays ?? ''} oninput={(e) => (step!.dueDays = e.currentTarget.value === '' ? null : Number(e.currentTarget.value))} /></label>
           </div>
@@ -164,6 +196,13 @@
       {/if}
     </div>
   </div>
+
+  {#if editing}
+    <div class="card pad stack formcard">
+      <div class="row"><h3 class="spacer">{editForm === def.startForm ? t('fm.ofStart') : t('fm.of', { n: def.steps.find((s: Step) => s.formId === editForm)?.name || '' })}</h3><button class="btn ghost sm" onclick={() => (editForm = null)}>{t('fm.close')}</button></div>
+      <FieldsEditor bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} />
+    </div>
+  {/if}
 
   <div class="card pad stack" style="--gap:10px"><span class="eyebrow">{t('b.diagram')}</span>
     <FlowDiagram steps={def.steps} selected={sel} onselect={(id) => (sel = id)} fieldLabel={label} /></div>

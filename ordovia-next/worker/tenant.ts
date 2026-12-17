@@ -419,6 +419,15 @@ export class TenantDO extends DurableObject {
       return { case: { ...cs, data: parse(cs!.data, {}) }, process: { steps: proc.steps.map(s => ({ id: s.id, name: s.name, type: s.type, routes: s.routes, next: s.next, outcome: s.outcome })) }, fields: this.caseFields(proc), tasks, history: this.caseHistory(cs!.id as number) };
     });
 
+    // ---------- the menu tree: processes and classes (registers) by folder. Admins also see what is not published yet.
+    R('GET', '/nav', (c) => {
+      const admin = !!c.me!.admin;
+      const where = admin ? "status != 'archived'" : "status = 'active'";
+      const procs = this.sql.all<Row>(`SELECT id, name, folder, tags, status, (SELECT count(*) FROM cases c WHERE c.process_id = processes.id AND c.status = 'open') AS running FROM processes WHERE ${where} ORDER BY name`);
+      const regs = this.sql.all<Row>(`SELECT id, name, folder, tags, status, (SELECT count(*) FROM records r WHERE r.form_id = forms.id) AS count FROM forms WHERE kind = 'register' AND owner_process IS NULL AND ${where} ORDER BY name`);
+      return [...procs.map(r => ({ ...r, type: 'process' })), ...regs.map(r => ({ ...r, type: 'class' }))].map(r => ({ ...r, tags: parse<string[]>((r as Row).tags, []) }));
+    });
+
     // ---------- handbook (everyone): what runs is what is documented
     R('GET', '/handbook', () => this.sql.all<Row>("SELECT p.id, p.name, p.description, p.version, p.review_at, p.department, p.folder, p.tags, pe.name AS owner, (SELECT count(*) FROM cases c WHERE c.process_id = p.id) AS instances, (SELECT count(*) FROM cases c WHERE c.process_id = p.id AND c.status = 'open') AS running FROM processes p LEFT JOIN people pe ON pe.id = p.owner WHERE p.status = 'active' ORDER BY p.folder, p.name")
       .map(r => ({ ...r, tags: parse<string[]>(r.tags, []), purpose: this.published<ProcessBody>('process', r.id as number)?.purpose || '' })));
@@ -494,6 +503,12 @@ export class TenantDO extends DurableObject {
         const draft = def === 'form' ? { fields: [] } : { purpose: '', scope: '', startForm: null, starters: [], steps: [{ id: 's1', type: 'task', name: lang() === 'nl' ? 'Eerste stap' : 'First step', assignee: { kind: 'starter' } }, { id: 'end', type: 'end', name: lang() === 'nl' ? 'Afgerond' : 'Done', outcome: lang() === 'nl' ? 'Afgerond' : 'Done' }] };
         return this.sql.tx(() => {
           const id = this.sql.insert(`INSERT INTO ${table}(name, owner, ${def === 'form' ? 'kind, ' : ''}draft, updated_at) VALUES (?,?,${def === 'form' ? '?,' : ''}?,?)`, name, c.me!.id, ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now());
+          if (def === 'form' && Number(b.owner_process) && this.sql.value('SELECT id FROM processes WHERE id = ?', Number(b.owner_process))) {
+            // a form made inside a process step: it belongs to that process and is published with it
+            this.sql.run('UPDATE forms SET owner_process = ?, kind = ? WHERE id = ?', Number(b.owner_process), 'step', id);
+            const src = Number(b.copy_from) ? this.sql.value<string>('SELECT draft FROM forms WHERE id = ?', Number(b.copy_from)) : null;
+            if (src) this.sql.run('UPDATE forms SET draft = ? WHERE id = ?', src, id);
+          }
           this.audit(c.me, `${def}.created`, `${def}:${id}`, { name });
           return { id };
         });
@@ -523,6 +538,7 @@ export class TenantDO extends DurableObject {
         const note = String((await c.body()).note || '').slice(0, 500);
         const version = (r!.version as number) + 1;
         this.sql.tx(() => {
+          if (def === 'process') this.publishOwned(c.me!, r!.id as number, draft as unknown as ProcessBody, note);
           this.sql.run('INSERT INTO versions(def, def_id, version, body, note, published_by, published_at) VALUES (?,?,?,?,?,?,?)', def, r!.id, version, JSON.stringify(draft), note || null, c.me!.id, now());
           this.sql.run(`UPDATE ${table} SET version = ?, status = 'active', updated_at = ? WHERE id = ?`, version, now(), r!.id);
           this.audit(c.me, `${def}.published`, `${def}:${r!.id}`, { name: r!.name, version, note });
@@ -597,8 +613,27 @@ export class TenantDO extends DurableObject {
 
   private problems(def: 'form' | 'process', draft: Row): string[] {
     if (def === 'form') return formProblems(draft as unknown as FormBody);
-    const forms = this.sql.all<Row>('SELECT id, status, version FROM forms').map(f => ({ id: f.id as number, status: f.status as string, fields: this.published<FormBody>('form', f.id as number)?.fields || [] }));
+    // a form that belongs to a process is published together with it: its draft counts
+    const forms = this.sql.all<Row>('SELECT id, status, version, owner_process, draft FROM forms').map(f => f.owner_process
+      ? { id: f.id as number, status: 'active', fields: parse<FormBody>(f.draft, { fields: [] } as unknown as FormBody).fields || [] }
+      : { id: f.id as number, status: f.status as string, fields: this.published<FormBody>('form', f.id as number)?.fields || [] });
     return processProblems(draft as unknown as ProcessBody, forms);
+  }
+  /** Publish the forms made inside this process (start form and steps) that are new or changed. */
+  private publishOwned(me: Me, processId: number, p: ProcessBody, note: string) {
+    const ids = [...new Set([p.startForm, ...(p.steps || []).map(s => s.formId)].filter((x): x is number => !!x))];
+    for (const id of ids) {
+      const f = this.sql.one<Row>('SELECT * FROM forms WHERE id = ? AND owner_process = ?', id, processId);
+      if (!f) continue;
+      const pub = f.version ? this.sql.value<string>('SELECT body FROM versions WHERE def = ? AND def_id = ? AND version = ?', 'form', id, f.version) : null;
+      if (pub && JSON.stringify(parse(pub, {})) === JSON.stringify(parse(f.draft, {}))) continue;
+      const bad = formProblems(parse<FormBody>(f.draft, { fields: [] } as unknown as FormBody));
+      if (bad.length) throw new HttpError(422, 'problems', { problems: bad.map(x => `${f.name}: ${x}`) });
+      const version = (f.version as number) + 1;
+      this.sql.run('INSERT INTO versions(def, def_id, version, body, note, published_by, published_at) VALUES (?,?,?,?,?,?,?)', 'form', id, version, f.draft, note || null, me.id, now());
+      this.sql.run("UPDATE forms SET version = ?, status = 'active', updated_at = ? WHERE id = ?", version, now(), id);
+      this.audit(me, 'form.published', `form:${id}`, { name: f.name, version, note });
+    }
   }
 
   private async savePerson(me: Me, id: number | null, b: Row) {

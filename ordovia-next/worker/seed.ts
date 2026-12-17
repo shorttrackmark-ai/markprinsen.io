@@ -133,6 +133,9 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
   t.completeTask(me(daan), taskOf(i1), { data: { cause: L('Geen mat bij de ingang', 'No mat at the entrance'), action: L('Droogloopmat plaatsen en schoonmaakrooster aanpassen', 'Place a doormat and adjust the cleaning schedule'), action_owner: carla, deadline: day(14) } });
   t.startCase(me(bram), incident, { title: L('Printer offline', 'Printer offline'), category: 'IT', severity: 1, likelihood: 2, details: L('Opnieuw opgestart, werkt weer.', 'Restarted, works again.') });
 
+  // the forms of the three starter processes belong to their process (they are made in the step)
+  for (const [f, p] of [[leaveForm, leave], [purchaseForm, purchase], [incidentForm, incident], [actionForm, incident]] as const) sql.run('UPDATE forms SET owner_process = ? WHERE id = ?', p, f);
+
   // ---- folders and tags for the three starter processes and the register
   const place = (table: 'processes' | 'forms', id: number, folder: string, tags: string[]) => sql.run(`UPDATE ${table} SET folder = ?, tags = ? WHERE id = ?`, folder, JSON.stringify(tags), id);
   place('processes', leave, L('HR/Verlof', 'HR/Leave'), [L('medewerkers', 'staff')]);

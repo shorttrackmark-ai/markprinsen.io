@@ -20,7 +20,7 @@
 
 <div class="page wide">
   <div class="page-head">
-    <div class="titles"><a class="crumb" href={kind === 'form' ? '#/build/forms' : '#/build/processes'}>← {kind === 'form' ? t('b.forms') : t('b.processes')}</a>
+    <div class="titles"><a class="crumb" href="#/handbook">← {t('br.title')}</a>
       <input class="title-input" bind:value={def.name} aria-label={t('b.name')} />
       <div class="row small" style="--gap:8px"><KindBadge kind="class" /><Status kind="def" status={def.status} /><span class="muted tnum">v{def.version}</span>{#if dirty || (def.dirty && def.version)}<span class="badge warn">{t('b.changed')}</span>{/if}</div>
       <p class="muted small explain">{explain}{#if def.instances != null}

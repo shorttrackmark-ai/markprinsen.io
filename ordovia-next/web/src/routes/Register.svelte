@@ -6,20 +6,13 @@
   import FormView from '../lib/ui/FormView.svelte';
   import Dialog from '../lib/ui/Dialog.svelte';
   import { fillFromCode } from '$shared/codes';
-  import FolderPane from '../lib/ui/FolderPane.svelte';
   import KindBadge from '../lib/ui/KindBadge.svelte';
-  import { inFolder } from '../lib/folders';
   import ScanDialog from '../lib/ui/ScanDialog.svelte';
   import Labels, { type Label } from '../lib/ui/Labels.svelte';
 
   let { params }: { params: { id: string } } = $props();
   let reg = $state<any>(null), options = $state<Record<string, any[]>>({}), q = $state('');
   let open = $state(false), editing = $state<any>(null), values = $state<Record<string, unknown>>({}), errors = $state<Record<string, string>>({}), history = $state<any[]>([]);
-  // the left pane lists every register, so a company with many registers can jump between them
-  let regs = $state<any[]>([]), rq = $state(''), rtag = $state(''), rfolder = $state('');
-  api.get('/registers').then(r => (regs = r));
-  const shownRegs = $derived(regs.filter(r => inFolder(r, rfolder) && (!rtag || r.tags.includes(rtag)) && (!rq || (r.name + ' ' + r.tags.join(' ')).toLowerCase().includes(rq.toLowerCase()))));
-  const pick = (r: any) => (location.hash = '#/registers/' + r.id);
   const load = () => api.get(`/registers/${params.id}`).then(r => (reg = r));
   load(); api.get(`/forms/${params.id}/options`).then(o => (options = o));
 
@@ -53,8 +46,6 @@
 </script>
 
 <div class="page wide">
-  <div class="panes">
-  <FolderPane title={t('f.classes')} items={shownRegs} leaves activeId={params.id} onpick={pick} bind:q={rq} bind:tag={rtag} />
   <div class="work">
   {#if !reg}<div class="skeleton" style="height:240px"></div>
   {:else}
@@ -73,7 +64,6 @@
     </div>
   {/if}
   </div>
-  </div>
 </div>
 
 <Dialog bind:open title={(editing ? t('reg.edit') : t('reg.add')) + ' · ' + (reg?.name || '')}>
@@ -91,8 +81,7 @@
 {#if labels}<Labels {labels} onclose={() => (labels = null)} />{/if}
 
 <style>
-  .panes { display: grid; grid-template-columns: 268px minmax(0, 1fr); gap: 20px; align-items: start; } .work { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-  @media (max-width: 880px) { .panes { grid-template-columns: 1fr; } }
+  .work { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
   .search { max-width: 240px; }
   .hist { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 8px; }
   .hist ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }

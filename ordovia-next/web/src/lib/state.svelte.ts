@@ -36,6 +36,9 @@ export function match(pattern: string, path: string): Record<string, string> | n
   return m ? Object.fromEntries(keys.map((k, i) => [k, decodeURIComponent(m[i + 1])])) : null;
 }
 
+/** bumped when a process or class is published or archived, so menus and tabs refresh */
+export const rev = $state({ n: 0 });
+
 // ---------------------------------------------------------------- toasts
 export const toasts = $state<{ id: number; text: string; tone: 'ok' | 'danger' | 'info' }[]>([]);
 let seq = 0;

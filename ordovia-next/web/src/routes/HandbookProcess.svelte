@@ -20,12 +20,11 @@
   {:else if !h}<div class="skeleton" style="height:320px"></div>
   {:else}
     <div class="page-head">
-      <div class="titles"><a class="crumb" href="#/handbook">← {t('hb.title')}</a><div class="row small" style="--gap:8px"><KindBadge kind="class" />{#if h.folder}<span class="muted">{h.folder.split('/').join(' › ')}</span>{/if}{#each h.tags || [] as tg}<span class="tg">{tg}</span>{/each}</div><h1>{h.name}</h1>
+      <div class="titles"><a class="crumb" href={"#/handbook" + (h.folder ? "?folder=" + encodeURIComponent(h.folder) : "")}>← {h.folder ? h.folder.split('/').join(' › ') : t('br.title')}</a><div class="row small" style="--gap:8px"><KindBadge kind="class" />{#if h.folder}<span class="muted">{h.folder.split('/').join(' › ')}</span>{/if}{#each h.tags || [] as tg}<span class="tg">{tg}</span>{/each}</div><h1>{h.name}</h1>
         <span class="muted small">{t('hb.version', { v: h.version })}{#if h.published}{' · '}{t('hb.published', { d: fmtDate(h.published.published_at), n: h.published.by_name || '' })}{/if}</span></div>
       <div class="row no-print">
         <button class="btn" onclick={() => window.print()}><Printer size={15} />PDF</button>
         <a class="btn primary" href={'#/start/' + h.id}><Play size={15} />{t('hb.start')}</a>
-        {#if session.user?.admin}<a class="btn ghost" href={'#/build/processes/' + h.id}>{t('edit')}</a>{/if}
       </div>
     </div>
 

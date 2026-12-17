@@ -54,4 +54,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE processes ADD COLUMN folder TEXT NOT NULL DEFAULT '';
   ALTER TABLE processes ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
   `,
+  // 3: a form can belong to one process (it is made in a step and lives and is published with that process)
+  `
+  ALTER TABLE forms ADD COLUMN owner_process INTEGER;
+  `,
 ];

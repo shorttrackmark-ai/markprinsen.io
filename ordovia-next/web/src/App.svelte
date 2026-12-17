@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount, type Component } from 'svelte';
-  import { Inbox, FolderKanban, BookOpen, Database, Workflow, FileText, Users, ShieldCheck, Settings, LogOut, Menu, X, Sun, Moon } from 'lucide-svelte';
+  import { Inbox, FolderKanban, Users, ShieldCheck, Settings, LogOut, Menu, X, Sun, Moon } from 'lucide-svelte';
   import { session, loadSession, route, match, toasts } from './lib/state.svelte';
   import { t } from './lib/i18n.svelte';
   import { api } from './lib/api';
   import Login from './routes/Login.svelte';
+  import NavTree from './lib/ui/NavTree.svelte';
 
   // Screens are loaded on demand, so the first paint stays small.
   const routes: [string, () => Promise<{ default: Component<any> }>, boolean?][] = [
@@ -14,13 +15,15 @@
     ['/cases', () => import('./routes/Cases.svelte')],
     ['/cases/:id', () => import('./routes/Case.svelte')],
     ['/handbook', () => import('./routes/Handbook.svelte')],
-    ['/handbook/:id', () => import('./routes/HandbookProcess.svelte')],
-    ['/registers', () => import('./routes/Registers.svelte')],
-    ['/registers/:id', () => import('./routes/Register.svelte')],
-    ['/build/processes', () => import('./routes/BuildList.svelte'), true],
-    ['/build/processes/:id', () => import('./routes/ProcessEditor.svelte'), true],
-    ['/build/forms', () => import('./routes/BuildList.svelte'), true],
-    ['/build/forms/:id', () => import('./routes/FormEditor.svelte'), true],
+    // a process and a class are one page each, with tabs: overview / cases / design, and items / design
+    ['/handbook/:id', () => import('./routes/ProcessPage.svelte')],
+    ['/handbook/:id/cases', () => import('./routes/ProcessPage.svelte')],
+    ['/build/processes/:id', () => import('./routes/ProcessPage.svelte'), true],
+    ['/registers', () => import('./routes/Handbook.svelte')],
+    ['/registers/:id', () => import('./routes/ClassPage.svelte')],
+    ['/build/processes', () => import('./routes/Handbook.svelte'), true],
+    ['/build/forms', () => import('./routes/Handbook.svelte'), true],
+    ['/build/forms/:id', () => import('./routes/ClassPage.svelte'), true],
     ['/org', () => import('./routes/Org.svelte'), true],
     ['/assurance', () => import('./routes/Assurance.svelte'), true],
     ['/settings', () => import('./routes/Settings.svelte')],
@@ -54,12 +57,8 @@
   const nav = $derived([
     { href: '/', icon: Inbox, label: t('nav.home'), badge: session.openTasks, exact: true },
     { href: '/cases', icon: FolderKanban, label: t('nav.cases') },
-    { href: '/handbook', icon: BookOpen, label: t('nav.handbook') },
-    { href: '/registers', icon: Database, label: t('nav.registers') },
   ]);
   const build = $derived([
-    { href: '/build/processes', icon: Workflow, label: t('nav.processes') },
-    { href: '/build/forms', icon: FileText, label: t('nav.forms') },
     { href: '/org', icon: Users, label: t('nav.org') },
     { href: '/assurance', icon: ShieldCheck, label: t('nav.assurance') },
   ]);
@@ -77,12 +76,12 @@
       <div class="brand"><span class="logo">O</span><span class="company">{session.company}</span>
         <button class="icon-btn close" onclick={() => (navOpen = false)} aria-label={t('close')}><X size={18} /></button></div>
       <nav aria-label="Ordovia">
-        <div class="eyebrow group first">{t('nav.work')}</div>
         {#each nav as n}
           <a href={'#' + n.href} class="nav" class:on={active(n.href, n.exact)}><n.icon size={18} strokeWidth={1.8} /><span>{n.label}</span>{#if n.badge}<b class="count">{n.badge}</b>{/if}</a>
         {/each}
+        <NavTree />
         {#if session.user.admin}
-          <div class="eyebrow group">{t('nav.design')}</div>
+          <div class="eyebrow group">{t('nav.manage')}</div>
           {#each build as n}
             <a href={'#' + n.href} class="nav" class:on={active(n.href)}><n.icon size={18} strokeWidth={1.8} /><span>{n.label}</span></a>
           {/each}
