@@ -89,7 +89,7 @@ describe('processes', () => {
     const run = (days: number) => {
       const tasks: Step[] = [], log: string[] = [];
       const st: CaseState = { data: { days }, status: 'open', outcome: null, current: null };
-      const io = { now: () => '2026-12-04 09:00:00', createTask: (s: Step, due: string | null) => { tasks.push(s); log.push('due ' + due); }, log: (k: string) => log.push(k) };
+      const io = { now: () => '2026-12-04 09:00:00', createTask: (s: Step, due: string | null) => { tasks.push(s); log.push('due ' + due); }, log: (k: string) => log.push(k), registerAction: () => ({ values: {} }) };
       enter(leave, leave.steps[0], st, io);
       return { st, tasks, log, io };
     };
@@ -101,6 +101,30 @@ describe('processes', () => {
     long.st.data.decision = 'reject';
     proceed(leave, leave.steps[1], long.st, long.io);
     expect(long.st).toMatchObject({ status: 'done', outcome: 'Rejected' });
+  });
+});
+
+describe('register steps', () => {
+  const supplier = { id: 5, status: 'active', kind: 'register', fields: [{ key: 'name', label: 'Name', type: 'text' as const }, { key: 'approved', label: 'Approved', type: 'yesno' as const }] };
+  const mk = (register: any): ProcessBody => ({ purpose: '', scope: '', startForm: 1, starters: [], steps: [
+    { id: 'r', type: 'register', name: 'Find supplier', register, routes: [{ when: { clauses: [{ field: 'sup', op: 'empty' }] }, goto: 'no' }], next: 'ok' },
+    { id: 'ok', type: 'end', name: 'Found' }, { id: 'no', type: 'end', name: 'Unknown' }] });
+  const find = { form: 5, mode: 'find', match: 'name', value: 'company', as: 'sup' };
+  it('accepts a correct register step and names what it knows', () => expect(processProblems(mk(find), [...forms, supplier])).toEqual([]));
+  it('finds mistakes in a register step', () => {
+    const p = processProblems(mk({ form: 5, mode: 'update', target: '', map: [{ field: 'nope', value: '1 +' }] }), [...forms, supplier]);
+    expect(p.some(x => x.includes('choose which item to change'))).toBe(true);
+    expect(p.some(x => x.includes('“nope” does not exist in the class'))).toBe(true);
+    expect(processProblems(mk({ form: 9, mode: 'find' }), [...forms, supplier]).some(x => x.includes('not published'))).toBe(true);
+  });
+  it('the engine routes on the outcome of the action and sticks when it fails', () => {
+    const log: string[] = [];
+    const run = (result: any) => { const p = mk(find); const st: CaseState = { data: { company: 'X' }, status: 'open', outcome: null, current: null };
+      enter(p, p.steps[0], st, { now: () => '2026-12-04 09:00:00', createTask: () => {}, log: (k: string) => log.push(k), registerAction: () => result }); return st; };
+    expect(run({ values: { sup: 7, 'sup.name': 'X' } })).toMatchObject({ status: 'done', outcome: 'Found' });
+    expect(run({ values: { sup: null } })).toMatchObject({ status: 'done', outcome: 'Unknown' });
+    expect(run({ values: {}, error: 'item_not_found' })).toMatchObject({ status: 'stuck' });
+    expect(log).toContain('case.stuck');
   });
 });
 

@@ -166,7 +166,7 @@ export function successors(p: ProcessBody, step: Step): string[] {
 }
 
 /** Structural checks before a process may be published. Returns readable problems. */
-export function processProblems(p: ProcessBody, forms: { id: number; status: string; fields: Field[] }[]): string[] {
+export function processProblems(p: ProcessBody, forms: { id: number; status: string; fields: Field[]; kind?: string }[]): string[] {
   const out: string[] = [];
   const ids = new Set(p.steps.map(s => s.id));
   if (!p.steps.length) return ['The process has no steps yet.'];
@@ -177,11 +177,12 @@ export function processProblems(p: ProcessBody, forms: { id: number; status: str
   const known = new Set<string>(['starter', 'decision', 'comment']);
   const fieldsOf = (id: number | null | undefined) => forms.find(f => f.id === id)?.fields || [];
   for (const f of fieldsOf(p.startForm)) known.add(f.key);
-  for (const s of p.steps) { for (const f of fieldsOf(s.formId)) known.add(f.key); for (const a of s.set || []) known.add(a.key); }
+  for (const s of p.steps) { for (const f of fieldsOf(s.formId)) known.add(f.key); for (const a of s.set || []) known.add(a.key); if (s.type === 'register' && s.register?.as) known.add(s.register.as); }
   if (p.startForm && !forms.some(f => f.id === p.startForm && f.status === 'active')) out.push('The request form is not published.');
   for (const s of p.steps) {
     if (!s.name.trim()) out.push('A step has no name.');
     if (s.type === 'task' && s.formId && !forms.some(f => f.id === s.formId && f.status === 'active')) out.push(`“${s.name}” uses a form that is not published.`);
+    if (s.type === 'register') out.push(...registerProblems(s, forms));
     if ((s.type === 'task' || s.type === 'approval') && !s.assignee) out.push(`“${s.name}”: choose who does this.`);
     if (s.assignee?.kind === 'field' && !known.has(s.assignee.field)) out.push(`“${s.name}”: the field “${s.assignee.field}” does not exist.`);
     for (const r of s.routes || []) {
@@ -201,10 +202,32 @@ export function processProblems(p: ProcessBody, forms: { id: number; status: str
   return [...new Set(out)];
 }
 
+function registerProblems(s: Step, forms: { id: number; status: string; fields: Field[]; kind?: string }[]): string[] {
+  const out: string[] = [], r = s.register, n = `“${s.name}”: `;
+  if (!r || !r.form) return [n + 'choose the class (register) to work with.'];
+  const f = forms.find(x => x.id === r.form);
+  if (!f || f.status !== 'active' || (f.kind && f.kind !== 'register')) return [n + 'the class is not published.'];
+  const keys = new Set(f.fields.filter(x => x.type !== 'section' && x.type !== 'calc').map(x => x.key));
+  if (r.as && !KEY_RE.test(r.as)) out.push(n + 'the name for the item may only contain lower-case letters, digits and _');
+  if (r.mode === 'find') {
+    if (!r.match || !keys.has(r.match)) out.push(n + 'choose the field to look up by.');
+    const e = expr.check(r.value || ''); if (!(r.value || '').trim()) out.push(n + 'say which value to look for.'); else if (e) out.push(n + 'value: ' + e);
+    if (!r.as) out.push(n + 'give the found item a name.');
+  } else {
+    if (r.mode === 'update' && !(r.target || '').trim()) out.push(n + 'choose which item to change.');
+    if (!(r.map || []).length) out.push(n + 'add at least one field to fill.');
+    for (const m of r.map || []) { if (!keys.has(m.field)) out.push(n + `the field “${m.field}” does not exist in the class.`); const e = expr.check(m.value || ''); if (!(m.value || '').trim()) out.push(n + `“${m.field}” has no value.`); else if (e) out.push(n + `“${m.field}”: ${e}`); }
+    if (r.mode === 'create' && !r.as) out.push(n + 'give the new item a name, so later steps can use it.');
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- engine (pure)
 export interface EngineIO {
   now(): string;
   createTask(step: Step, dueAt: string | null): void;
+  /** run a register action; returns the values to add to the case, or an error message */
+  registerAction(step: Step, data: Ctx): { values: Ctx; error?: string };
   log(kind: string, data: Ctx): void;
 }
 export interface CaseState { data: Ctx; status: 'open' | 'done' | 'stuck'; outcome: string | null; current: string | null }
@@ -229,6 +252,12 @@ export function enter(p: ProcessBody, step: Step | null, state: CaseState, io: E
       const changed: Ctx = {};
       for (const a of step.set || []) { const v = expr.safe(a.formula, state.data, null); state.data[a.key] = v; changed[a.key] = v; }
       io.log('step.automation', { step: step.id, name: step.name, values: changed });
+    }
+    if (step.type === 'register') {
+      const r = io.registerAction(step, state.data);
+      if (r.error) { state.status = 'stuck'; state.current = step.id; io.log('case.stuck', { step: step.id, name: step.name, reason: r.error }); return; }
+      Object.assign(state.data, r.values);
+      io.log('step.register', { step: step.id, name: step.name, mode: step.register?.mode, values: r.values });
     }
     if (step.type === 'end') {
       state.status = 'done'; state.outcome = step.outcome || step.name; state.current = null;

@@ -9,6 +9,7 @@ import { KEY_RE, type Assignee, type Field, type FormBody, type ProcessBody, typ
 import type { MsIdentity } from './msauth';
 import { seedDemo } from './seed';
 import { cleanFolder, cleanTags } from '../shared/classify';
+import { expr } from '../shared/expr';
 
 const SESSION_DAYS = 14;
 export const TABLE = { form: 'forms', process: 'processes' } as const;
@@ -247,7 +248,54 @@ export class TenantDO extends DurableObject {
         this.audit(me, 'task.created', `case:${caseId}`, { task: id, step: s.id, name: s.name, assignee: s.assignee, due_at: dueAt });
       },
       log: (kind: string, data: Row) => this.audit(me, kind, `case:${caseId}`, data),
+      registerAction: (s: Step, data: Row) => this.registerAction(me, caseId, s, data),
     };
+  }
+
+  /** A process step that finds, creates or changes an item of a class. Same checks as when a person does it by hand. */
+  private registerAction(me: Me | null, caseId: number, s: Step, data: Row): { values: Row; error?: string } {
+    const r = s.register;
+    const fail = (error: string) => ({ values: {}, error });
+    if (!r?.form) return fail('no_class');
+    const meta = this.sql.one<Row>("SELECT id, name FROM forms WHERE id = ? AND kind = 'register' AND status = 'active'", r.form);
+    const form = meta ? this.published<FormBody>('form', r.form) : null;
+    if (!meta || !form) return fail('class_not_published');
+    const as = r.as || '';
+    const out = (id: number | null, values: Row | null): Row => {
+      const o: Row = {};
+      if (as) { o[as] = id; for (const f of form.fields) if (f.type !== 'section') o[as + '.' + f.key] = values ? values[f.key] ?? null : null; }
+      return o;
+    };
+    const mapped = (): Row => { const o: Row = {}; for (const m of r.map || []) o[m.field] = expr.safe(m.value, data, null); return o; };
+    const first = (errs: Record<string, string>) => { const [k, v] = Object.entries(errs)[0]; return `${k}: ${v}`; };
+    if (r.mode === 'find') {
+      const v = expr.safe(r.value || '', data, null);
+      if (v == null || v === '' || !r.match) return { values: out(null, null) };
+      const hit = this.sql.one<Row>(`SELECT id, data FROM records WHERE form_id = ? AND ${typeof v === 'string' ? 'lower(json_extract(data, ?)) = lower(?)' : 'json_extract(data, ?) = ?'} ORDER BY id LIMIT 1`, r.form, '$.' + r.match, v as string | number);
+      return { values: hit ? out(hit.id as number, parse<Row>(hit.data, {})) : out(null, null) };
+    }
+    if (r.mode === 'create') {
+      const res = finalize(form, mapped(), data, this.lookupFor(form));
+      if (!res.ok) return fail(first(res.errors));
+      const dup = this.scanTaken(form, r.form, res.data, 0);
+      if (Object.keys(dup).length) return fail(first(dup));
+      const id = this.sql.insert('INSERT INTO records(form_id, version, data, case_id, created_by, created_at) VALUES (?,?,?,?,?,?)', r.form, form.version, JSON.stringify(res.data), caseId, me?.id ?? null, now());
+      this.audit(me, 'record.created', `record:${id}`, { register: meta.name, data: res.data, case: caseId, step: s.id });
+      return { values: out(id, res.data) };
+    }
+    // update
+    const id = Number(expr.safe(r.target || '', data, null));
+    const rec = Number.isInteger(id) && id > 0 ? this.sql.one<Row>('SELECT * FROM records WHERE id = ? AND form_id = ?', id, r.form) : null;
+    if (!rec) return fail('item_not_found');
+    const before = parse<Row>(rec.data, {});
+    const res = finalize(form, { ...before, ...mapped() }, data, this.lookupFor(form));
+    if (!res.ok) return fail(first(res.errors));
+    const dup = this.scanTaken(form, r.form, res.data, id);
+    if (Object.keys(dup).length) return fail(first(dup));
+    const changed = Object.fromEntries(Object.keys(res.data).filter(k => JSON.stringify(before[k]) !== JSON.stringify(res.data[k])).map(k => [k, { from: before[k] ?? null, to: res.data[k] }]));
+    this.sql.run('UPDATE records SET data = ?, version = ?, updated_at = ? WHERE id = ?', JSON.stringify(res.data), form.version, now(), id);
+    this.audit(me, 'record.changed', `record:${id}`, { changes: changed, case: caseId, step: s.id });
+    return { values: out(id, res.data) };
   }
   private saveCase(id: number, st: CaseState, p: ProcessBody & { version: number }, title?: string) {
     this.sql.run('UPDATE cases SET data = ?, status = ?, outcome = ?, current = ?, closed_at = ?, title = coalesce(?, title) WHERE id = ?',
@@ -438,7 +486,7 @@ export class TenantDO extends DurableObject {
       const formName = (id?: number | null) => (id ? this.sql.value<string>('SELECT name FROM forms WHERE id = ?', id) : null);
       const published = this.sql.one<Row>("SELECT v.published_at, v.note, pe.name AS by_name FROM versions v LEFT JOIN people pe ON pe.id = v.published_by WHERE def = 'process' AND def_id = ? AND version = ?", Number(p.id), body.version);
       return { ...r, tags: parse<string[]>(r!.tags, []), ...body, published, startFormName: formName(body.startForm), fields: this.caseFields(body),
-        steps: body.steps.map(s => ({ ...s, who: s.type === 'task' || s.type === 'approval' ? this.assigneeLabel(s.assignee, lang()) : null, formName: formName(s.formId) })),
+        steps: body.steps.map(s => ({ ...s, who: s.type === 'task' || s.type === 'approval' ? this.assigneeLabel(s.assignee, lang()) : null, formName: formName(s.formId), registerName: s.register?.form ? formName(s.register.form) : null })),
         stats: this.sql.one("SELECT count(*) AS cases, sum(status = 'open') AS open, round(avg(julianday(closed_at) - julianday(created_at)), 1) AS days FROM cases WHERE process_id = ?", Number(p.id)) };
     });
 
@@ -614,9 +662,9 @@ export class TenantDO extends DurableObject {
   private problems(def: 'form' | 'process', draft: Row): string[] {
     if (def === 'form') return formProblems(draft as unknown as FormBody);
     // a form that belongs to a process is published together with it: its draft counts
-    const forms = this.sql.all<Row>('SELECT id, status, version, owner_process, draft FROM forms').map(f => f.owner_process
+    const forms = this.sql.all<Row>('SELECT id, status, version, kind, owner_process, draft FROM forms').map(f => f.owner_process
       ? { id: f.id as number, status: 'active', fields: parse<FormBody>(f.draft, { fields: [] } as unknown as FormBody).fields || [] }
-      : { id: f.id as number, status: f.status as string, fields: this.published<FormBody>('form', f.id as number)?.fields || [] });
+      : { id: f.id as number, status: f.status as string, fields: this.published<FormBody>('form', f.id as number)?.fields || [], kind: f.kind as string });
     return processProblems(draft as unknown as ProcessBody, forms);
   }
   /** Publish the forms made inside this process (start form and steps) that are new or changed. */

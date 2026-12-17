@@ -61,7 +61,17 @@ export type Assignee =
   | { kind: 'person'; personId: number }
   | { kind: 'field'; field: string };      // the person chosen in an earlier field
 
-export type StepType = 'task' | 'approval' | 'automation' | 'end';
+export type StepType = 'task' | 'approval' | 'automation' | 'register' | 'end';
+/** A register action: find, create or change an item of a class (a supplier, a machine …) from inside a process. */
+export interface RegisterAction {
+  form: number | null;                         // the class (register form)
+  mode: 'find' | 'create' | 'update';
+  /** find: the register field that is compared … */ match?: string;
+  /** … with the outcome of this expression over the case data (e.g. a field of the request form) */ value?: string;
+  /** update: the case value holding the item to change (a field of type "register", or the result of a find) */ target?: string;
+  /** create / update: which register field gets which value (each value is a case field or a formula) */ map?: { field: string; value: string }[];
+  /** the name under which the item is kept in the case: as = its id, as.field = its values (empty when nothing was found) */ as?: string;
+}
 export interface Route { when: Cond; goto: string }
 export interface Step {
   id: string;
@@ -72,6 +82,7 @@ export interface Step {
   assignee?: Assignee;          // task / approval
   dueDays?: number | null;      // task / approval: deadline in working days
   set?: { key: string; formula: string }[];   // automation: calculate values
+  register?: RegisterAction;    // register: find, create or change an item
   routes?: Route[];             // first matching route wins …
   next?: string | null;         // … otherwise this step (null/undefined = the following step in the list)
   outcome?: string;             // end: the result, e.g. "Approved"

@@ -5,6 +5,8 @@
   const text = (e: Ev) => {
     const d = e.data || {};
     const base = t('ev.' + e.kind, { name: d.name ?? '', outcome: d.outcome ?? '' });
+    if (e.kind === 'case.stuck' && d.reason) return `${base} · ${t('rs.stuck')}: ${d.name || ''} (${d.reason})`;
+    if (e.kind === 'step.register') return `${base} · ${t('rs.' + d.mode)}`;
     if (e.kind === 'task.completed' && d.result?.decision) return `${base} · ${t('decision.' + d.result.decision)}${d.result.comment ? ` – “${d.result.comment}”` : ''}`;
     return base;
   };

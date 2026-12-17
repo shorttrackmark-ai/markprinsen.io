@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Plus, ArrowUp, ArrowDown, Trash2, UserCheck, CheckCheck, Zap, Flag, X } from 'lucide-svelte';
+  import { Plus, ArrowUp, ArrowDown, Trash2, UserCheck, CheckCheck, Zap, Flag, X, Database } from 'lucide-svelte';
   import type { Step, StepType, Assignee } from '$shared/model';
   import { processProblems, formProblems } from '$shared/logic';
   import { allFolders } from '../lib/folders';
@@ -34,7 +34,8 @@
   const problems = $derived(def ? [...processProblems(def, forms.map(f => ({ id: f.id, status: f.owner_process ? 'active' : f.status, fields: f.fields || [] }))), ...ownedUsed().flatMap(f => formProblems({ kind: 'step', fields: f.fields || [] }).map(p => `${f.name}: ${p}`))] : []);
   const step = $derived(def?.steps.find((s: Step) => s.id === sel) as Step | undefined);
   const idx = $derived(def ? def.steps.findIndex((s: Step) => s.id === sel) : -1);
-  const icons = { task: UserCheck, approval: CheckCheck, automation: Zap, end: Flag } as const;
+  const icons = { task: UserCheck, approval: CheckCheck, automation: Zap, register: Database, end: Flag } as const;
+  const regField = (id: number | null | undefined) => (forms.find(x => x.id === id)?.fields || []).filter((x: any) => x.type !== 'section' && x.type !== 'calc');
 
   /** Every data name a rule can use: request form, step forms, calculations, the approval decision. */
   const dataFields = $derived.by(() => {
@@ -43,7 +44,8 @@
     const push = (f: any) => { if (f.type !== 'section' && !out.some(o => o.key === f.key)) out.push({ key: f.key, label: f.label, type: f.type, options: f.options }); };
     const formFields = (id: number | null) => forms.find(f => f.id === id)?.fields || [];
     formFields(def.startForm).forEach(push);
-    for (const s of def.steps as Step[]) { formFields(s.formId ?? null).forEach(push); (s.set || []).forEach(a => push({ key: a.key, label: a.key, type: 'calc' })); }
+    for (const s of def.steps as Step[]) { formFields(s.formId ?? null).forEach(push); (s.set || []).forEach(a => push({ key: a.key, label: a.key, type: 'calc' }));
+      if (s.type === 'register' && s.register?.as) { push({ key: s.register.as, label: s.register.as, type: 'record' }); regField(s.register.form).forEach((x: any) => push({ key: s.register!.as + '.' + x.key, label: `${s.register!.as} › ${x.label}`, type: x.type, options: x.options })); } }
     if (def.steps.some((s: Step) => s.type === 'approval')) out.push({ key: 'decision', label: t('b.step.approval'), options: ['approve', 'reject'], labels: { approve: t('decision.approve'), reject: t('decision.reject') } });
     return out;
   });
@@ -52,7 +54,7 @@
 
   const newId = () => 's' + Math.random().toString(36).slice(2, 7);
   function addStep(type: StepType) {
-    const s: Step = { id: newId(), type, name: t('b.step.' + type), ...(type === 'task' || type === 'approval' ? { assignee: { kind: 'starter' } as Assignee } : {}), ...(type === 'end' ? { outcome: t('b.step.end') } : {}) };
+    const s: Step = { id: newId(), type, name: t('b.step.' + type), ...(type === 'register' ? { register: { form: registers[0]?.id ?? null, mode: 'find', match: '', value: '', as: 'item', map: [] } } : {}), ...(type === 'task' || type === 'approval' ? { assignee: { kind: 'starter' } as Assignee } : {}), ...(type === 'end' ? { outcome: t('b.step.end') } : {}) };
     const at = type === 'end' ? def.steps.length : Math.max(0, def.steps.findLastIndex((x: Step) => x.type !== 'end') + 1);
     def.steps.splice(idx >= 0 && type !== 'end' ? idx + 1 : at, 0, s); sel = s.id;
   }
@@ -127,7 +129,7 @@
         {/each}
       </ol>
       <div class="add">
-        {#each ['task', 'approval', 'automation', 'end'] as ty}
+        {#each ['task', 'approval', 'automation', 'register', 'end'] as ty}
           {@const Icon = icons[ty as StepType]}
           <button class="btn sm" onclick={() => addStep(ty as StepType)}><Plus size={13} /><Icon size={14} />{t('b.step.' + ty)}</button>
         {/each}
@@ -159,6 +161,35 @@
             {/if}
             <label class="field"><span class="label">{t('b.step.due')}</span><input class="input" type="number" min="0" value={step.dueDays ?? ''} oninput={(e) => (step!.dueDays = e.currentTarget.value === '' ? null : Number(e.currentTarget.value))} /></label>
           </div>
+        {/if}
+
+        {#if step.type === 'register' && step.register}
+          {@const r = step.register}
+          <div class="field"><span class="label">{t('rs.class')}</span>
+            <select class="input" bind:value={r.form} onchange={() => { r.match = ''; r.map = []; }}><option value={null}>—</option>{#each registers as x}<option value={x.id}>{x.name}</option>{/each}</select></div>
+          <div class="field"><span class="label">{t('rs.what')}</span>
+            <div class="choices">{#each ['find', 'create', 'update'] as m}<label class="choice"><input type="radio" bind:group={r.mode} value={m} />{t('rs.' + m)}</label>{/each}</div>
+            <span class="help">{t('rs.' + r.mode + 'Help')}</span></div>
+          <datalist id="dk">{#each dataFields as d}<option value={d.key}>{d.label}</option>{/each}</datalist>
+          {#if r.mode === 'find'}
+            <div class="grid-2">
+              <label class="field"><span class="label">{t('rs.matchField')}</span><select class="input" bind:value={r.match}><option value="">—</option>{#each regField(r.form) as x}<option value={x.key}>{x.label}</option>{/each}</select></label>
+              <label class="field"><span class="label">{t('rs.equals')}</span><input class="input mono" list="dk" bind:value={r.value} placeholder="company" /></label>
+            </div>
+          {/if}
+          {#if r.mode === 'update'}
+            <label class="field"><span class="label">{t('rs.target')}</span><input class="input mono" list="dk" bind:value={r.target} placeholder="supplier" /><span class="help">{t('rs.targetHelp')}</span></label>
+          {/if}
+          {#if r.mode !== 'find'}
+            <div class="field"><span class="label">{t('rs.fill')}</span>
+              {#each r.map || [] as m, i}
+                <div class="setrow"><select class="input" bind:value={m.field}><option value="">—</option>{#each regField(r.form) as x}<option value={x.key}>{x.label}</option>{/each}</select><span class="muted">=</span><input class="input mono" list="dk" bind:value={m.value} placeholder="total" />
+                  <button class="icon-btn" onclick={() => r.map!.splice(i, 1)} aria-label={t('delete')}><X size={15} /></button></div>
+              {/each}
+              <button class="btn sm" onclick={() => (r.map ??= []).push({ field: '', value: '' })}><Plus size={13} />{t('rs.addField')}</button>
+              <span class="help">{t('rs.valueHelp')}</span></div>
+          {/if}
+          <label class="field"><span class="label">{t('rs.as')}</span><input class="input mono" bind:value={r.as} /><span class="help">{t('rs.asHelp', { n: r.as || 'item' })}</span></label>
         {/if}
 
         {#if step.type === 'automation'}

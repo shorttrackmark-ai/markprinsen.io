@@ -63,6 +63,7 @@
   .node { cursor: default; }
   .node[tabindex='0'] { cursor: pointer; }
   .node.approval rect { stroke: var(--info); }
+  .node.register rect { fill: var(--surface-2); }
   .node.automation rect { stroke-dasharray: 4 3; fill: var(--surface-2); }
   .node.end rect { fill: var(--surface-2); }
   .node.done rect { fill: var(--ok-soft); stroke: var(--ok); }

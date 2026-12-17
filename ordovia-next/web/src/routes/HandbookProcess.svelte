@@ -47,6 +47,7 @@
               <div class="body">
                 <div class="row" style="--gap:8px"><b>{s.name}</b><span class="badge">{t('b.step.' + s.type)}</span></div>
                 {#if s.who}<div class="small"><span class="muted">{t('hb.who')}:</span> {s.who}{#if s.dueDays}{' · '}<span class="muted">{t('hb.within', { n: s.dueDays })}</span>{/if}</div>{/if}
+                {#if s.register}<div class="small"><span class="muted">{t('rs.does.' + s.register.mode, { n: s.registerName || '?' })}</span></div>{/if}
                 {#if s.formName}<div class="small"><span class="muted">{t('hb.form')}:</span> {s.formName}</div>{/if}
                 {#if s.instructions}<div class="instr prose">{s.instructions}</div>{/if}
                 {#if s.routes?.length}
@@ -75,7 +76,7 @@
   .steps > li { display: flex; gap: 14px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
   .num { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); border-radius: 3px; font-weight: 700; font-size: 12.5px; }
   .end .num { background: var(--surface-2); color: var(--muted); font-size: 10px; }
-  .automation .num { background: var(--surface-2); color: var(--muted); }
+  .register .num, .automation .num { background: var(--surface-2); color: var(--muted); }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   .instr { margin-top: 6px; padding: 10px 12px; background: var(--surface-2); border-radius: 4px; font-size: 13.5px; }
   .routes { margin: 4px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }

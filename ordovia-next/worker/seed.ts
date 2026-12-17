@@ -70,6 +70,9 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
     { key: 'risk', label: L('Risicoscore', 'Risk score'), type: 'calc', formula: 'severity * likelihood' },
     { key: 'details', label: L('Omschrijving', 'Description'), type: 'textarea', required: true },
   ], daan, dep.ops);
+  const supplierCheckForm = form(L('Leverancier om te beoordelen', 'Supplier to assess'), '', 'step', [
+    { key: 'company', label: L('Bedrijfsnaam van de leverancier', 'Supplier company name'), type: 'text', required: true },
+  ], eva, dep.fin);
   const actionForm = form(L('Corrigerende maatregel', 'Corrective action'), '', 'step', [
     { key: 'cause', label: L('Grondoorzaak', 'Root cause'), type: 'textarea', required: true, help: L('Vraag vijf keer "waarom?".', 'Ask "why?" five times.') },
     { key: 'action', label: L('Maatregel', 'Action'), type: 'textarea', required: true },
@@ -99,6 +102,16 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
       { id: 'done', type: 'end', name: L('Besteld', 'Ordered'), outcome: L('Besteld', 'Ordered') },
       { id: 'no', type: 'end', name: L('Afgewezen', 'Rejected'), outcome: L('Afgewezen', 'Rejected') },
     ] }, eva, dep.fin, 120);
+  const approveSup = process(L('Leverancier goedkeuren', 'Approve a supplier'), L('Zoek de leverancier in het register en zet hem op goedgekeurd.', 'Find the supplier in the register and mark it approved.'), {
+    purpose: L('Alleen goedgekeurde leveranciers worden gebruikt.', 'Only approved suppliers are used.'), scope: L('Alle leveranciers', 'All suppliers'),
+    startForm: supplierCheckForm, starters: [], steps: [
+      { id: 'find', type: 'register', name: L('Leverancier opzoeken', 'Find the supplier'), register: { form: supplier, mode: 'find', match: 'name', value: 'company', as: 'sup' }, routes: [{ when: { clauses: [{ field: 'sup', op: 'empty' }] }, goto: 'new' }], next: 'review' },
+      { id: 'new', type: 'register', name: L('Nieuwe leverancier vastleggen', 'Register the new supplier'), register: { form: supplier, mode: 'create', map: [{ field: 'name', value: 'company' }, { field: 'country', value: '"' + L('Overig', 'Other') + '"' }, { field: 'approved', value: 'false' }], as: 'sup' }, next: 'review' },
+      { id: 'review', type: 'approval', name: L('Akkoord Financiën', 'Finance approval'), assignee: { kind: 'role', role: role.finance }, dueDays: 3, routes: [{ when: reject, goto: 'no' }], next: 'mark', instructions: L('Heeft de leverancier de beoordeling doorstaan?', 'Did the supplier pass the assessment?') },
+      { id: 'mark', type: 'register', name: L('Zet op goedgekeurd', 'Mark as approved'), register: { form: supplier, mode: 'update', target: 'sup', map: [{ field: 'approved', value: 'true' }] }, next: 'ok' },
+      { id: 'ok', type: 'end', name: L('Goedgekeurd', 'Approved'), outcome: L('Goedgekeurd', 'Approved') },
+      { id: 'no', type: 'end', name: L('Afgewezen', 'Rejected'), outcome: L('Afgewezen', 'Rejected') },
+    ] }, eva, dep.fin, 150);
   const incident = process(L('Incident en corrigerende maatregel', 'Incident and corrective action'), L('Meld een incident; bij middel of hoog risico volgt een oorzaakanalyse en maatregel.', 'Report an incident; medium or high risk gets a root-cause analysis and action.'), {
     purpose: L('Leren van incidenten en herhaling voorkomen (ISO 9001 §10.2).', 'Learn from incidents and prevent recurrence (ISO 9001 §10.2).'), scope: L('Kwaliteit, veiligheid, klachten en IT', 'Quality, safety, complaints and IT'),
     startForm: incidentForm, starters: [], steps: [
@@ -131,15 +144,18 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
   t.completeTask(me(eva), taskOf(p2), {});                                                                // ordered
   const i1 = t.startCase(me(carla), incident, { title: L('Natte vloer bij de ingang', 'Wet floor at the entrance'), category: L('Veiligheid', 'Safety'), severity: 4, likelihood: 3, details: L('Bijna uitgegleden na regen.', 'Nearly slipped after rain.') }).caseId;
   t.completeTask(me(daan), taskOf(i1), { data: { cause: L('Geen mat bij de ingang', 'No mat at the entrance'), action: L('Droogloopmat plaatsen en schoonmaakrooster aanpassen', 'Place a doormat and adjust the cleaning schedule'), action_owner: carla, deadline: day(14) } });
+  t.startCase(me(carla), approveSup, { company: 'Coolblue Zakelijk' });                                   // found in the register, waits for Finance
+  t.startCase(me(carla), approveSup, { company: 'Nieuwe Staalhandel BV' });                                // not found: registered by the step, waits for Finance
   t.startCase(me(bram), incident, { title: L('Printer offline', 'Printer offline'), category: 'IT', severity: 1, likelihood: 2, details: L('Opnieuw opgestart, werkt weer.', 'Restarted, works again.') });
 
   // the forms of the three starter processes belong to their process (they are made in the step)
-  for (const [f, p] of [[leaveForm, leave], [purchaseForm, purchase], [incidentForm, incident], [actionForm, incident]] as const) sql.run('UPDATE forms SET owner_process = ? WHERE id = ?', p, f);
+  for (const [f, p] of [[leaveForm, leave], [purchaseForm, purchase], [incidentForm, incident], [actionForm, incident], [supplierCheckForm, approveSup]] as const) sql.run('UPDATE forms SET owner_process = ? WHERE id = ?', p, f);
 
   // ---- folders and tags for the three starter processes and the register
   const place = (table: 'processes' | 'forms', id: number, folder: string, tags: string[]) => sql.run(`UPDATE ${table} SET folder = ?, tags = ? WHERE id = ?`, folder, JSON.stringify(tags), id);
   place('processes', leave, L('HR/Verlof', 'HR/Leave'), [L('medewerkers', 'staff')]);
   place('processes', purchase, L('Inkoop/Bestellen', 'Purchasing/Ordering'), [L('financieel', 'financial'), L('goedkeuring', 'approval')]);
+  place('processes', approveSup, L('Inkoop/Leveranciers', 'Purchasing/Suppliers'), [L('wettelijk', 'legal')]);
   place('processes', incident, L('Kwaliteit/Incidenten', 'Quality/Incidents'), [L('veiligheid', 'safety'), L('wettelijk', 'legal')]);
   place('forms', supplier, L('Inkoop/Leveranciers', 'Purchasing/Suppliers'), [L('wettelijk', 'legal')]);
 
