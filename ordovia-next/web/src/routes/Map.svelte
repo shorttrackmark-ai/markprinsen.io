@@ -5,10 +5,11 @@
   import { api } from '../lib/api';
   import { session } from '../lib/state.svelte';
   import { t } from '../lib/i18n.svelte';
+  import { ordered } from '../lib/units';
 
   type Proc = { id: number; name: string; folder: string; running: number; cases: number; steps: number; uses: { register: number; how: string[] }[] };
   type Reg = { id: number; name: string; folder: string; items: number; fields: number; refers: number[] };
-  type Dept = { name: string; people: number; manager: string | null; roles: string[] };
+  type Dept = { id: number; kind: 'department' | 'job' | 'group'; name: string; parents: number[]; people: number; manager: string | null; builders: string[]; roles: string[] };
   let m = $state<{ blocks: any; org: { people: number; departments: Dept[]; roles: { name: string; people: number }[]; functions: string[] }; registers: Reg[]; processes: Proc[]; use: any } | null>(null);
   api.get('/map').then(r => (m = r as any));
 
@@ -21,6 +22,7 @@
     for (const x of xs) { const k = top(x.folder); if (!g.has(k)) g.set(k, []); g.get(k)!.push(x); }
     return [...g.entries()].sort((a, b) => (a[0] === '' ? 1 : b[0] === '' ? -1 : a[0].localeCompare(b[0], 'nl')));
   }
+  const tree = $derived(ordered((m?.org.departments || []).map(d => ({ ...d, people: [] as number[], builders: [] as number[], manager: null as number | null, extra: d }))).map(o => ({ ...o, d: (o as any).extra as Dept })));
   const procGroups = $derived(group(m?.processes || []));
   const regGroups = $derived(group(m?.registers || []));
   const empty = $derived(!!m && !m.processes.length && !m.registers.length);
@@ -87,14 +89,13 @@
 
       <div>
         <h3><Users size={15} /> {t('map.who')} <small>{t('map.whoHint')}</small>{#if session.user?.admin}<a class="small manage" href="#/org">{t('map.manageOrg')} →</a>{/if}</h3>
-        {#if m.org.departments.length}
-          <div class="depts">
-            {#each m.org.departments as d}
-              <div class="node dept-card"><b>{d.name}</b>
-                <span class="meta">{d.people === 1 ? t('map.depPerson') : t('map.depPeople', { n: d.people })} · {d.manager ? t('map.depManager', { n: d.manager }) : t('map.noManager')}</span>
-                {#if d.roles.length}<div class="links">{#each d.roles as r}<span class="link">{r}</span>{/each}</div>{/if}</div>
+        {#if tree.length}
+          <ul class="orgtree">
+            {#each tree as o}
+              <li style={'padding-left:' + o.depth * 20 + 'px'}><span class="kind k-{o.kind}">{t('unit.' + o.kind)}</span> <b>{o.name}</b>
+                <span class="meta">{o.d.people === 1 ? t('map.depPerson') : t('map.depPeople', { n: o.d.people })}{#if o.kind === 'department'} · {o.d.manager ? t('map.depManager', { n: o.d.manager }) : t('map.noManager')}{/if}{#if o.d.builders.length} · {t('unit.buildersN', { n: o.d.builders.join(', ') })}{/if}</span></li>
             {/each}
-          </div>
+          </ul>
         {:else}<div class="notice">{t('map.noDeps')}</div>{/if}
         {#if m.org.roles.length}
           <div class="row rolesrow"><span class="eyebrow">{t('map.rolesTitle')}</span>
@@ -174,8 +175,10 @@
   .blk.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 520; padding: 3px 8px; }
   .blk b { font-weight: 500; font-size: 11.5px; color: var(--muted); }
   .blk.zero { opacity: .55; }
-  .depts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
-  .dept-card { margin-bottom: 0; border-left: 3px solid var(--warn, var(--ink-2)); }
+  .orgtree { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .orgtree li { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+  .kind { font-size: 11px; font-weight: 640; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); min-width: 74px; }
+  .k-department { color: var(--accent-strong); }
   .rolesrow { flex-wrap: wrap; gap: 6px; margin-top: 12px; align-items: center; }
   .rolesrow .link b { margin-right: 4px; }
   .dept { font-size: 11.5px; font-weight: 640; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 12px 0 6px; }

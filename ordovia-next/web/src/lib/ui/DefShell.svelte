@@ -7,12 +7,21 @@
   import Status from './Status.svelte';
   import Dialog from './Dialog.svelte';
   import KindBadge from './KindBadge.svelte';
+  import { api } from '../api';
+  import { ordered, rootName, pad, type UnitRow } from '../units';
 
-  let { def = $bindable(), kind, people, departments, folders = [], problems, saving, dirty, onsave, onpublish, onarchive, children, side }: {
-    def: any; kind: 'form' | 'process'; people: { id: number; name: string }[]; departments: { name: string }[]; folders?: string[];
+  let { def = $bindable(), kind, people, departments, folders = [], roles = [], problems, saving, dirty, onsave, onpublish, onarchive, children, side }: {
+    def: any; kind: 'form' | 'process'; people: { id: number; name: string }[]; departments: { name: string }[]; folders?: string[]; roles?: string[];
     problems: string[]; saving: boolean; dirty: boolean;
     onsave: () => Promise<void>; onpublish: (note: string) => Promise<void>; onarchive: () => Promise<void>; children: Snippet; side?: Snippet;
   } = $props();
+  let unitList = $state<UnitRow[]>([]);
+  api.get<UnitRow[]>('/units').then(u => (unitList = u));
+  const unitOptions = $derived(ordered(unitList.filter(u => u.kind === 'department')));
+  const pickUnit = () => { def.department = rootName(unitList, def.unit); };
+  const ACTIONS = ['read', 'add', 'edit'] as const;
+  const hasRole = (a: string, r: string) => (def.access?.[a] || []).includes(r);
+  const toggleRole = (a: string, r: string, on: boolean) => { def.access = { read: [], add: [], edit: [], ...(def.access || {}) }; def.access[a] = on ? [...def.access[a], r] : def.access[a].filter((x: string) => x !== r); };
   let publishOpen = $state(false), note = $state(''), tagIn = $state('');
   const addTag = () => { const v = tagIn.trim(); if (v && !(def.tags ||= []).some((x: string) => x.toLowerCase() === v.toLowerCase())) def.tags = [...def.tags, v]; tagIn = ''; };
   const explain = $derived(kind === 'process' ? t('f.explainProcess') : def.kind === 'register' ? t('f.explainForm') : t('f.explainStep'));
@@ -47,14 +56,17 @@
       {#if side}{@render side()}{/if}
       <div class="card pad stack">
         <label class="field"><span class="label">{t('b.description')}</span><textarea class="input" rows="2" bind:value={def.description}></textarea></label>
-        <label class="field"><span class="label">{t('f.folder')}</span><input class="input" bind:value={def.folder} list="folders" placeholder="Inkoop/Leveranciers" /><span class="help">{t('f.folderHelp')}</span></label>
+        <label class="field"><span class="label">{t('unit.pick')}</span><select class="input" bind:value={def.unit} onchange={pickUnit}><option value={null}>{t('unit.nopick')}</option>{#each unitOptions as u}<option value={u.id}>{pad(u.depth)}{u.name}</option>{/each}</select><span class="help">{t('unit.pickHelp')}</span></label>
         <div class="field"><span class="label">{t('f.tags')}</span>
           <div class="chips">{#each def.tags || [] as tg}<span class="chip on">{tg}<button type="button" aria-label="×" onclick={() => (def.tags = def.tags.filter((x: string) => x !== tg))}>×</button></span>{/each}</div>
           <input class="input" bind:value={tagIn} placeholder={t('f.addTag')} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag(); } }} onblur={addTag} /><span class="help">{t('f.tagsHelp')}</span></div>
         <label class="field"><span class="label">{t('b.owner')}</span><select class="input" bind:value={def.owner}><option value={null}>—</option>{#each people as p}<option value={p.id}>{p.name}</option>{/each}</select></label>
-        <label class="field"><span class="label">{t('b.department')}</span><select class="input" bind:value={def.department}><option value={null}>—</option>{#each departments as d}<option value={d.name}>{d.name}</option>{/each}</select></label>
         <label class="field"><span class="label">{t('b.review')}</span><input class="input" type="date" bind:value={def.review_at} /></label>
       </div>
+      {#if kind === 'form' && def.kind === 'register' && roles.length}
+        <div class="card pad stack" style="--gap:8px"><span class="eyebrow">{t('acc.title')}</span><p class="small muted" style="margin:0">{t('acc.help')}</p>
+          {#each ACTIONS as a}<div class="field"><span class="label">{t('acc.' + a)}</span><div class="choices">{#each roles as r}<label class="choice"><input type="checkbox" checked={hasRole(a, r)} onchange={(e) => toggleRole(a, r, e.currentTarget.checked)} />{r}</label>{/each}</div>{#if !(def.access?.[a] || []).length}<span class="help">{t('acc.everyone')}</span>{/if}</div>{/each}</div>
+      {/if}
       {#if def.versions?.length}
         <div class="card pad stack" style="--gap:8px"><h3>{t('b.versions')}</h3>
           <ol class="versions">{#each def.versions as v}<li><b class="tnum">v{v.version}</b> <span class="muted small">{fmtDate(v.published_at, true)} · {v.by_name || ''}</span>{#if v.note}<div class="small">{v.note}</div>{/if}</li>{/each}</ol></div>

@@ -6,6 +6,7 @@
   import { t } from '../i18n.svelte';
   import { rowsOf, folderOf, parentOf } from '../folders';
   import Dialog from './Dialog.svelte';
+  import { ordered, pad, type UnitRow } from '../units';
 
   let items = $state<any[]>([]), q = $state('');
   const saved = (() => { try { return JSON.parse(localStorage.getItem('ordovia.tree') || '[]') as string[]; } catch { return []; } })();
@@ -31,18 +32,20 @@
   const rows = $derived(rowsOf(items, open, true));
   const found = $derived(q.trim() ? items.filter(i => (i.name + ' ' + folderOf(i) + ' ' + i.tags.join(' ')).toLowerCase().includes(q.trim().toLowerCase())) : []);
 
-  let creating = $state(false), kind = $state<'process' | 'class'>('process'), name = $state('');
+  let creating = $state(false), kind = $state<'process' | 'class'>('process'), name = $state(''), unit = $state<number | null>(null), unitList = $state<UnitRow[]>([]);
+  const unitOptions = $derived(ordered(unitList.filter(u => u.kind === 'department')));
+  const openCreate = () => { name = ''; unit = null; creating = true; api.get<UnitRow[]>('/units').then(u => (unitList = u)); };
   async function create(e: SubmitEvent) {
     e.preventDefault();
     try {
-      const r = kind === 'process' ? await api.post('/admin/processes', { name }) : await api.post('/admin/forms', { name, kind: 'register' });
+      const r = kind === 'process' ? await api.post('/admin/processes', { name, unit }) : await api.post('/admin/forms', { name, kind: 'register', unit });
       creating = false; await load(); go(kind === 'process' ? '/build/processes/' + r.id : '/build/forms/' + r.id);
     } catch (x) { toast(x instanceof ApiError ? t('err.required') : t('err.server'), 'danger'); }
   }
 </script>
 
 <div class="tree-head"><span class="eyebrow">{t('nav.company')}</span>
-  {#if session.user?.admin}<button class="icon-btn add" onclick={() => { name = ''; creating = true; }} aria-label={t('nav.newProcess')} title={t('nav.newProcess')}><Plus size={16} /></button>{/if}</div>
+  {#if session.user?.admin || session.user?.builder}<button class="icon-btn add" onclick={openCreate} aria-label={t('nav.newProcess')} title={t('nav.newProcess')}><Plus size={16} /></button>{/if}</div>
 <label class="find"><Search size={14} /><input type="search" bind:value={q} placeholder={t('nav.find')} aria-label={t('nav.find')} /></label>
 
 <div class="tree" role="tree">
@@ -76,6 +79,7 @@
       <label class="choice"><input type="radio" bind:group={kind} value="class" />{t('br.class')} <span class="muted small">· {t('f.explainForm')}</span></label>
     </div>
     <label class="field"><span class="label">{t('b.name')}</span><input class="input" bind:value={name} required /></label>
+    <label class="field"><span class="label">{t('unit.pick')}</span><select class="input" bind:value={unit} required={!session.user?.admin}><option value={null}>{t('unit.nopick')}</option>{#each unitOptions as u}<option value={u.id}>{pad(u.depth)}{u.name}</option>{/each}</select></label>
     <div class="row"><button class="btn primary">{t('b.new')}</button></div>
   </form>
 </Dialog>

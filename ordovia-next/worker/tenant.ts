@@ -10,22 +10,24 @@ import type { MsIdentity } from './msauth';
 import { seedDemo } from './seed';
 import { cleanFolder, cleanTags } from '../shared/classify';
 import { expr } from '../shared/expr';
+import * as core from './core';
 
 const SESSION_DAYS = 14;
 export const TABLE = { form: 'forms', process: 'processes' } as const;
 type Row = Record<string, unknown>;
-interface Me { id: number; name: string; email: string; department: string | null; roles: string[]; admin: boolean }
+interface Me { id: number; name: string; email: string; department: string | null; roles: string[]; admin: boolean; builder?: boolean }
 interface Ctx { req: Request; url: URL; me: Me | null; body: () => Promise<Row> }
 type Handler = (c: Ctx, p: Record<string, string>) => unknown | Promise<unknown>;
 
 export class TenantDO extends DurableObject {
   sql: Sql;
-  private routes: { method: string; re: RegExp; keys: string[]; fn: Handler; admin: boolean; open: boolean }[] = [];
+  private routes: { method: string; re: RegExp; keys: string[]; fn: Handler; admin: boolean; build: boolean; open: boolean }[] = [];
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
     this.sql = new Sql(ctx.storage);
     this.migrate();
+    this.upgrade();
     this.registerRoutes();
   }
 
@@ -33,6 +35,13 @@ export class TenantDO extends DurableObject {
     this.sql.exec('CREATE TABLE IF NOT EXISTS _migrations (n INTEGER PRIMARY KEY)');
     const done = new Set(this.sql.all<{ n: number }>('SELECT n FROM _migrations').map(r => r.n));
     MIGRATIONS.forEach((m, i) => { if (!done.has(i)) this.sql.tx(() => { this.sql.exec(m); this.sql.run('INSERT INTO _migrations(n) VALUES (?)', i); }); });
+  }
+
+  /** Bring data made before the core existed into it (once per company; a new company does this after its demo data). */
+  private upgrade() {
+    if (this.setting('core.1') || !this.sql.value('SELECT count(*) FROM people')) return;
+    // an old company must never be locked out by this: if it fails it is logged and tried again next time
+    try { core.upgradeCore(this.sql, { links: true }); this.setSetting('core.1', '1'); } catch (e) { console.error('core upgrade failed', e); }
   }
 
   // ================================================================ audit trail
@@ -72,6 +81,7 @@ export class TenantDO extends DurableObject {
       const me = this.meOf(id)!;
       this.audit(me, 'company.created', 'company', { company: o.company });
       if (o.demo) seedDemo(this, me, demoPw, o.lang === 'en' ? 'en' : 'nl');
+      core.upgradeCore(this.sql, { links: true }); this.setSetting('core.1', '1');
       return { token: this.newSession(id) };
     });
   }
@@ -121,7 +131,7 @@ export class TenantDO extends DurableObject {
   }
   meOf(id: number): Me | null {
     const p = this.sql.one<Row>('SELECT id, name, email, department, roles, admin FROM people WHERE id = ?', id);
-    return p ? { id: p.id as number, name: p.name as string, email: p.email as string, department: (p.department as string) ?? null, roles: parse(p.roles, []), admin: !!p.admin } : null;
+    return p ? { id: p.id as number, name: p.name as string, email: p.email as string, department: (p.department as string) ?? null, roles: parse(p.roles, []), admin: !!p.admin, builder: core.isBuilder(this.sql, p.id as number) } : null;
   }
 
   /** Throw-away demo companies only: delete everything this company stored. */
@@ -152,6 +162,7 @@ export class TenantDO extends DurableObject {
         if (!m) continue;
         if (!r.open && !me) throw new HttpError(401, 'signin');
         if (r.admin && !me?.admin) throw new HttpError(403, 'admin');
+        if (r.build && !me?.admin && !me?.builder) throw new HttpError(403, 'admin');
         const p: Record<string, string> = {}; r.keys.forEach((k, i) => (p[k] = decodeURIComponent(m[i + 1])));
         const out = await r.fn(c, p);
         return out instanceof Response ? out : json(out ?? { ok: true });
@@ -163,10 +174,10 @@ export class TenantDO extends DurableObject {
       return json({ error: 'server', detail: String((e as Error).message || e) }, 500);
     }
   }
-  private route(method: string, path: string, fn: Handler, o: { admin?: boolean; open?: boolean } = {}) {
+  private route(method: string, path: string, fn: Handler, o: { admin?: boolean; build?: boolean; open?: boolean } = {}) {
     const keys: string[] = [];
     const re = new RegExp('^/api' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
-    this.routes.push({ method, re, keys, fn, admin: !!o.admin, open: !!o.open });
+    this.routes.push({ method, re, keys, fn, admin: !!o.admin, build: !!o.build, open: !!o.open });
   }
 
   // ================================================================ domain helpers
@@ -174,7 +185,7 @@ export class TenantDO extends DurableObject {
     return this.sql.all<Row>('SELECT id, name, email, department, roles, admin, active FROM people ORDER BY name')
       .map(p => ({ id: p.id as number, name: p.name as string, email: p.email as string, department: (p.department as string) ?? null, roles: parse(p.roles, []), admin: !!p.admin, active: !!p.active }));
   }
-  managerOf(dept: string | null): number | null { return dept ? this.sql.value<number>('SELECT manager FROM departments WHERE name = ?', dept) : null; }
+  managerOf(dept: string | null): number | null { return dept ? this.sql.value<number>("SELECT manager FROM units WHERE kind = 'department' AND lower(name) = lower(?) AND manager IS NOT NULL ORDER BY id", dept) : null; }
   matches(me: Me, a: Assignee, cs: { starter: number; data: Row }): boolean {
     switch (a.kind) {
       case 'starter': return cs.starter === me.id;
@@ -207,11 +218,21 @@ export class TenantDO extends DurableObject {
     for (const fd of f.fields) if (fd.type === 'scan' && data[fd.key] != null && data[fd.key] !== '' && this.sql.value('SELECT id FROM records WHERE form_id = ? AND id != ? AND json_extract(data, ?) = ?', formId, exceptId, '$.' + fd.key, data[fd.key])) errs[fd.key] = 'taken';
     return errs;
   }
+  /** Register access by role. 'default' (no role named) falls back to the usual rule of that action. */
+  mayUse(me: Me, formId: number, action: core.Action, usual = true): boolean {
+    const a = core.parseAccess(this.sql.value<string>('SELECT access FROM forms WHERE id = ?', formId));
+    const r = core.rightFor(a, action, me);
+    return r === 'default' ? usual : r === 'yes';
+  }
+  /** Folder text of every class follows its unit (after a rename or a move). */
+  private refreshFolders() {
+    for (const t of ['forms', 'processes']) for (const r of this.sql.all<Row>(`SELECT id, unit FROM ${t} WHERE unit IS NOT NULL`)) this.sql.run(`UPDATE ${t} SET folder = ? WHERE id = ?`, core.unitPath(this.sql, r.unit as number), r.id);
+  }
   private defRow(def: 'form' | 'process', r: Row) {
     const draft = parse<Row>(r.draft, {});
     const pub = r.version ? this.sql.value<string>('SELECT body FROM versions WHERE def = ? AND def_id = ? AND version = ?', def, r.id, r.version) : null;
     const { draft: _d, ...meta } = r;
-    return { ...meta, tags: parse<string[]>(r.tags, []), ...draft, dirty: !pub || JSON.stringify(parse(pub, {})) !== JSON.stringify(draft) };
+    return { ...meta, tags: parse<string[]>(r.tags, []), ...(def === 'form' ? { access: core.parseAccess(r.access) } : {}), unit_path: core.unitPath(this.sql, r.unit as number | null), ...draft, dirty: !pub || JSON.stringify(parse(pub, {})) !== JSON.stringify(draft) };
   }
   lookupFor(form: FormBody): (f: Field, id: number) => Lookup | null {
     return (f, id) => {
@@ -280,6 +301,7 @@ export class TenantDO extends DurableObject {
       const dup = this.scanTaken(form, r.form, res.data, 0);
       if (Object.keys(dup).length) return fail(first(dup));
       const id = this.sql.insert('INSERT INTO records(form_id, version, data, case_id, created_by, created_at) VALUES (?,?,?,?,?,?)', r.form, form.version, JSON.stringify(res.data), caseId, me?.id ?? null, now());
+      core.syncLinks(this.sql, id, form.fields, res.data);
       this.audit(me, 'record.created', `record:${id}`, { register: meta.name, data: res.data, case: caseId, step: s.id });
       return { values: out(id, res.data) };
     }
@@ -294,6 +316,7 @@ export class TenantDO extends DurableObject {
     if (Object.keys(dup).length) return fail(first(dup));
     const changed = Object.fromEntries(Object.keys(res.data).filter(k => JSON.stringify(before[k]) !== JSON.stringify(res.data[k])).map(k => [k, { from: before[k] ?? null, to: res.data[k] }]));
     this.sql.run('UPDATE records SET data = ?, version = ?, updated_at = ? WHERE id = ?', JSON.stringify(res.data), form.version, now(), id);
+    core.syncLinks(this.sql, id, form.fields, res.data);
     this.audit(me, 'record.changed', `record:${id}`, { changes: changed, case: caseId, step: s.id });
     return { values: out(id, res.data) };
   }
@@ -384,7 +407,7 @@ export class TenantDO extends DurableObject {
 
     R('GET', '/directory', () => ({
       people: this.people().filter(p => p.active).map(p => ({ id: p.id, name: p.name, department: p.department, roles: p.roles })),
-      departments: this.sql.all('SELECT name, manager FROM departments ORDER BY name'),
+      departments: this.sql.all("SELECT name, manager FROM units u WHERE kind = 'department' AND NOT EXISTS (SELECT 1 FROM unit_links l WHERE l.child = u.id) ORDER BY name"),
       roles: [...new Set(this.people().flatMap(p => p.roles))].sort(),
     }));
 
@@ -473,7 +496,7 @@ export class TenantDO extends DurableObject {
       const where = admin ? "status != 'archived'" : "status = 'active'";
       const procs = this.sql.all<Row>(`SELECT id, name, folder, tags, status, (SELECT count(*) FROM cases c WHERE c.process_id = processes.id AND c.status = 'open') AS running FROM processes WHERE ${where} ORDER BY name`);
       const regs = this.sql.all<Row>(`SELECT id, name, folder, tags, status, (SELECT count(*) FROM records r WHERE r.form_id = forms.id) AS count FROM forms WHERE kind = 'register' AND owner_process IS NULL AND ${where} ORDER BY name`);
-      return [...procs.map(r => ({ ...r, type: 'process' })), ...regs.map(r => ({ ...r, type: 'class' }))].map(r => ({ ...r, tags: parse<string[]>((r as Row).tags, []) }));
+      return [...procs.map(r => ({ ...r, type: 'process' })), ...regs.filter(r => this.mayUse(c.me!, r.id as number, 'read')).map(r => ({ ...r, type: 'class' }))].map(r => ({ ...r, tags: parse<string[]>((r as Row).tags, []) }));
     });
 
     // ---------- the company map: three layers. 3 building blocks (the language), 2 design (processes, registers and how they connect), 1 in use (cases, items).
@@ -520,12 +543,9 @@ export class TenantDO extends DurableObject {
       });
       // who we are: departments (with manager and head count) and roles (functions)
       const folks = this.sql.all<Row>('SELECT id, name, department, roles FROM people WHERE active = 1 ORDER BY name').map(p => ({ id: p.id as number, name: p.name as string, department: p.department as string | null, roles: parse<string[]>(p.roles, []) }));
-      const depRows = this.sql.all<Row>('SELECT name, manager FROM departments ORDER BY name');
-      const deptNames = new Set<string>([...depRows.map(d => d.name as string), ...folks.map(p => p.department).filter((x): x is string => !!x)]);
-      const departments = [...deptNames].sort((a, b) => a.localeCompare(b, 'nl')).map(name => {
-        const mem = folks.filter(p => p.department === name), mgr = folks.find(p => p.id === depRows.find(d => d.name === name)?.manager);
-        return { name, people: mem.length, manager: mgr?.name || null, roles: [...new Set(mem.flatMap(p => p.roles))].sort() };
-      });
+      const who = (id: number | null) => folks.find(p => p.id === id)?.name || null;
+      const departments = core.units(this.sql).map(u => ({ id: u.id, kind: u.kind, name: u.name, parents: u.parents, people: u.people.length, manager: who(u.manager), builders: u.builders.map(who).filter(Boolean),
+        roles: [...new Set(folks.filter(p => u.people.includes(p.id)).flatMap(p => p.roles))].sort() }));
       const roleNames = [...new Set(folks.flatMap(p => p.roles))].sort();
       const rolesOut = roleNames.map(name => ({ name, people: folks.filter(p => p.roles.includes(name)).length }));
       return {
@@ -551,8 +571,9 @@ export class TenantDO extends DurableObject {
     });
 
     // ---------- registers (records that live on: suppliers, machines …)
-    R('GET', '/registers', () => this.sql.all<Row>("SELECT f.id, f.name, f.description, f.folder, f.tags, (SELECT count(*) FROM records r WHERE r.form_id = f.id) AS count FROM forms f WHERE f.kind = 'register' AND f.status = 'active' ORDER BY f.folder, f.name").map(r => ({ ...r, tags: parse<string[]>(r.tags, []) })));
-    R('GET', '/registers/:id', (_c, p) => {
+    R('GET', '/registers', (c) => this.sql.all<Row>("SELECT f.id, f.name, f.description, f.folder, f.tags, (SELECT count(*) FROM records r WHERE r.form_id = f.id) AS count FROM forms f WHERE f.kind = 'register' AND f.status = 'active' ORDER BY f.folder, f.name").filter(r => this.mayUse(c.me!, r.id as number, 'read')).map(r => ({ ...r, tags: parse<string[]>(r.tags, []) })));
+    R('GET', '/registers/:id', (c, p) => {
+      if (!this.mayUse(c.me!, Number(p.id), 'read')) throw new HttpError(403, 'not_allowed');
       const meta = this.sql.one<Row>("SELECT id, name, description, folder, tags, version FROM forms WHERE id = ? AND kind = 'register' AND status = 'active'", Number(p.id));
       need(meta);
       meta!.tags = parse<string[]>(meta!.tags, []);
@@ -561,6 +582,7 @@ export class TenantDO extends DurableObject {
       return { ...meta, fields: f.fields, records };
     });
     R('POST', '/registers/:id/records', async (c, p) => {
+      if (!this.mayUse(c.me!, Number(p.id), 'add')) throw new HttpError(403, 'not_allowed');
       const meta = this.sql.one<Row>("SELECT id, name FROM forms WHERE id = ? AND kind = 'register' AND status = 'active'", Number(p.id));
       need(meta);
       const f = this.published<FormBody>('form', Number(p.id))!;
@@ -570,6 +592,7 @@ export class TenantDO extends DurableObject {
       if (Object.keys(dup).length) throw new HttpError(422, 'invalid', { errors: dup });
       return this.sql.tx(() => {
         const id = this.sql.insert('INSERT INTO records(form_id, version, data, created_by, created_at) VALUES (?,?,?,?,?)', f ? Number(p.id) : 0, f.version, JSON.stringify(res.data), c.me!.id, now());
+        core.syncLinks(this.sql, id, f.fields, res.data);
         this.audit(c.me, 'record.created', `record:${id}`, { register: meta!.name, data: res.data });
         return { id };
       });
@@ -577,7 +600,7 @@ export class TenantDO extends DurableObject {
     R('PUT', '/records/:id', async (c, p) => {
       const r = this.sql.one<Row>('SELECT * FROM records WHERE id = ?', Number(p.id));
       need(r);
-      if (!c.me!.admin && r!.created_by !== c.me!.id) throw new HttpError(403, 'not_allowed');
+      if (!this.mayUse(c.me!, r!.form_id as number, 'edit', r!.created_by === c.me!.id)) throw new HttpError(403, 'not_allowed');
       const f = this.published<FormBody>('form', r!.form_id as number)!;
       const res = finalize(f, ((await c.body()).data || {}) as Row, {}, this.lookupFor(f));
       if (!res.ok) throw new HttpError(422, 'invalid', { errors: res.errors });
@@ -587,46 +610,51 @@ export class TenantDO extends DurableObject {
       const changed = Object.fromEntries(Object.keys(res.data).filter(k => JSON.stringify(before[k]) !== JSON.stringify(res.data[k])).map(k => [k, { from: before[k] ?? null, to: res.data[k] }]));
       this.sql.tx(() => {
         this.sql.run('UPDATE records SET data = ?, version = ?, updated_at = ? WHERE id = ?', JSON.stringify(res.data), f.version, now(), r!.id);
+        core.syncLinks(this.sql, r!.id as number, f.fields, res.data);
         this.audit(c.me, 'record.changed', `record:${r!.id}`, { changes: changed });
       });
       return { ok: true };
     });
-    R('GET', '/records/:id/history', (_c, p) => this.events('subject = ?', `record:${Number(p.id)}`));
-    // the relations of one item: what it points to, and which items of other registers point to it
-    R('GET', '/records/:id/links', (_c, p) => {
+    R('GET', '/records/:id/history', (c, p) => {
+      const r = this.sql.one<Row>('SELECT form_id FROM records WHERE id = ?', Number(p.id));
+      if (r && !this.mayUse(c.me!, r.form_id as number, 'read')) throw new HttpError(403, 'not_allowed');
+      return this.events('subject = ?', `record:${Number(p.id)}`);
+    });
+    // the relations of one item, from the links table: what it points to, and which items of other registers point to it
+    R('GET', '/records/:id/links', (c, p) => {
       const r = this.sql.one<Row>('SELECT id, form_id, data FROM records WHERE id = ?', Number(p.id));
       need(r);
-      const data = parse<Row>(r!.data, {});
-      const body = this.published<FormBody>('form', r!.form_id as number);
-      const regName = (id: number) => this.sql.value<string>('SELECT name FROM forms WHERE id = ?', id) || '';
-      const to: Row[] = [], from: Row[] = [];
-      for (const f of body?.fields || []) if (f.type === 'record' && f.recordForm && data[f.key]) to.push({ field: f.label, register: f.recordForm, registerName: regName(f.recordForm), id: data[f.key], label: data[f.key + '_label'] ?? '#' + data[f.key] });
-      for (const reg of this.sql.all<Row>("SELECT id, name FROM forms WHERE kind = 'register' AND owner_process IS NULL AND status = 'active'")) {
-        const fb = this.published<FormBody>('form', reg.id as number);
-        for (const f of (fb?.fields || []).filter(x => x.type === 'record' && x.recordForm === r!.form_id)) {
-          for (const x of this.sql.all<Row>('SELECT id, data FROM records WHERE form_id = ? AND json_extract(data, ?) = ? ORDER BY id DESC LIMIT 100', reg.id, '$.' + f.key, r!.id)) {
-            from.push({ field: f.label, register: reg.id, registerName: reg.name, id: x.id, label: recordLabel(fb!.fields, parse<Row>(x.data, {}), x.id as number) });
-          }
-        }
-      }
+      if (!this.mayUse(c.me!, r!.form_id as number, 'read')) throw new HttpError(403, 'not_allowed');
+      const labelOf = (id: number) => {
+        const x = this.sql.one<Row>('SELECT id, form_id, data FROM records WHERE id = ?', id);
+        if (!x) return null;
+        const fb = this.published<FormBody>('form', x.form_id as number);
+        return { register: x.form_id, registerName: this.sql.value<string>('SELECT name FROM forms WHERE id = ?', x.form_id) || '', id, label: recordLabel(fb?.fields || [], parse<Row>(x.data, {}), id) };
+      };
+      const fieldLabel = (formId: number, key: string) => (this.published<FormBody>('form', formId)?.fields || []).find(f => f.key === key)?.label || key;
+      const to = core.linksTo(this.sql, Number(p.id)).map(l => { const o = labelOf(l.dst); return o && { ...o, field: fieldLabel(r!.form_id as number, l.field) }; }).filter(Boolean);
+      const from = core.linksFrom(this.sql, Number(p.id)).map(l => { const o = labelOf(l.src); return o && { ...o, field: fieldLabel(o.register as number, l.field) }; }).filter(Boolean);
       return { to, from };
     });
 
     // ================================================================ building (admin)
     for (const def of ['form', 'process'] as const) {
       const table = TABLE[def];
-      R('GET', `/admin/${table}`, () => this.sql.all<Row>(`SELECT d.*, pe.name AS owner_name, ${def === 'process' ? '(SELECT count(*) FROM cases c WHERE c.process_id = d.id)' : "(SELECT count(*) FROM records r WHERE r.form_id = d.id AND d.kind = 'register')"} AS instances FROM ${table} d LEFT JOIN people pe ON pe.id = d.owner ORDER BY d.status = 'archived', d.name`).map(r => this.defRow(def, r)), { admin: true });
+      R('GET', `/admin/${table}`, (_c) => this.sql.all<Row>(`SELECT d.*, pe.name AS owner_name, ${def === 'process' ? '(SELECT count(*) FROM cases c WHERE c.process_id = d.id)' : "(SELECT count(*) FROM records r WHERE r.form_id = d.id AND d.kind = 'register')"} AS instances FROM ${table} d LEFT JOIN people pe ON pe.id = d.owner ORDER BY d.status = 'archived', d.name`).map(r => this.defRow(def, r)), { build: true });
       R('GET', `/admin/${table}/:id`, (_c, p) => {
         const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
         need(r);
         const versions = this.sql.all("SELECT v.version, v.note, v.published_at, pe.name AS by_name FROM versions v LEFT JOIN people pe ON pe.id = v.published_by WHERE def = ? AND def_id = ? ORDER BY version DESC", def, Number(p.id));
         const instances = def === 'process' ? this.sql.value<number>('SELECT count(*) FROM cases WHERE process_id = ?', Number(p.id)) : (r!.kind === 'register' ? this.sql.value<number>('SELECT count(*) FROM records WHERE form_id = ?', Number(p.id)) : null);
         return { ...this.defRow(def, r!), instances, versions, problems: this.problems(def, parse(r!.draft, {})) };
-      }, { admin: true });
+      }, { build: true });
       R('POST', `/admin/${table}`, async (c) => {
         const b = await c.body();
         const name = String(b.name || '').trim().slice(0, 120);
         if (!name) throw new HttpError(422, 'invalid', { errors: { name: 'required' } });
+        const owner = def === 'form' && Number(b.owner_process) ? this.sql.one<Row>('SELECT id, unit FROM processes WHERE id = ?', Number(b.owner_process)) : null;
+        const unit = owner ? (owner.unit as number | null) : Number(b.unit) || null;
+        if (!core.canBuild(this.sql, c.me!, unit)) throw new HttpError(403, 'not_allowed');
         const draft = def === 'form' ? { fields: [] } : { purpose: '', scope: '', startForm: null, starters: [], steps: [{ id: 's1', type: 'task', name: lang() === 'nl' ? 'Eerste stap' : 'First step', assignee: { kind: 'starter' } }, { id: 'end', type: 'end', name: lang() === 'nl' ? 'Afgerond' : 'Done', outcome: lang() === 'nl' ? 'Afgerond' : 'Done' }] };
         return this.sql.tx(() => {
           const id = this.sql.insert(`INSERT INTO ${table}(name, owner, ${def === 'form' ? 'kind, ' : ''}draft, updated_at) VALUES (?,?,${def === 'form' ? '?,' : ''}?,?)`, name, c.me!.id, ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now());
@@ -636,29 +664,37 @@ export class TenantDO extends DurableObject {
             const src = Number(b.copy_from) ? this.sql.value<string>('SELECT draft FROM forms WHERE id = ?', Number(b.copy_from)) : null;
             if (src) this.sql.run('UPDATE forms SET draft = ? WHERE id = ?', src, id);
           }
-          this.audit(c.me, `${def}.created`, `${def}:${id}`, { name });
+          if (unit) this.sql.run(`UPDATE ${table} SET unit = ?, folder = ? WHERE id = ?`, unit, core.unitPath(this.sql, unit), id);
+          this.audit(c.me, `${def}.created`, `${def}:${id}`, { name, unit });
           return { id };
         });
-      }, { admin: true });
+      }, { build: true });
       R('PUT', `/admin/${table}/:id`, async (c, p) => {
         const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
         need(r);
         const b = await c.body();
+        if (!core.canBuild(this.sql, c.me!, r!.unit as number | null)) throw new HttpError(403, 'not_allowed');
+        let unit = (r!.unit as number | null) ?? null;
+        if (b.unit !== undefined) unit = Number(b.unit) || null;
+        else if (typeof b.folder === 'string' && cleanFolder(b.folder) !== r!.folder) unit = core.ensureUnitPath(this.sql, cleanFolder(b.folder));
+        if (unit !== r!.unit && !core.canBuild(this.sql, c.me!, unit)) throw new HttpError(403, 'not_allowed');
         const draft = def === 'form' ? { fields: Array.isArray(b.fields) ? b.fields : [] } : {
           purpose: String(b.purpose || ''), scope: String(b.scope || ''), startForm: b.startForm ? Number(b.startForm) : null,
           starters: Array.isArray(b.starters) ? b.starters.map(String) : [], steps: Array.isArray(b.steps) ? b.steps : [] };
-        const folder = cleanFolder(b.folder), tags = cleanTags(b.tags);
+        const folder = unit ? core.unitPath(this.sql, unit) : '', tags = cleanTags(b.tags);
         const review = typeof b.review_at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.review_at) ? b.review_at : null;
         this.sql.tx(() => {
-          this.sql.run(`UPDATE ${table} SET name = ?, description = ?, owner = ?, department = ?, review_at = ?, folder = ?, tags = ?, ${def === 'form' ? 'kind = ?, ' : ''}draft = ?, updated_at = ? WHERE id = ?`,
+          if (def === 'form' && b.access) this.sql.run('UPDATE forms SET access = ? WHERE id = ?', JSON.stringify(core.parseAccess(b.access)), r!.id);
+          this.sql.run(`UPDATE ${table} SET unit = ?, name = ?, description = ?, owner = ?, department = ?, review_at = ?, folder = ?, tags = ?, ${def === 'form' ? 'kind = ?, ' : ''}draft = ?, updated_at = ? WHERE id = ?`, unit,
             String(b.name || r!.name).slice(0, 120), String(b.description || ''), b.owner ? Number(b.owner) : null, b.department || null, review, folder, JSON.stringify(tags),
             ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now(), r!.id);
         });
         return { ok: true, problems: this.problems(def, draft) };
-      }, { admin: true });
+      }, { build: true });
       R('POST', `/admin/${table}/:id/publish`, async (c, p) => {
         const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
         need(r);
+        if (!core.canBuild(this.sql, c.me!, r!.unit as number | null)) throw new HttpError(403, 'not_allowed');
         const draft = parse<Row>(r!.draft, {});
         const problems = this.problems(def, draft);
         if (problems.length) throw new HttpError(422, 'problems', { problems });
@@ -671,17 +707,51 @@ export class TenantDO extends DurableObject {
           this.audit(c.me, `${def}.published`, `${def}:${r!.id}`, { name: r!.name, version, note });
         });
         return { version };
-      }, { admin: true });
+      }, { build: true });
       R('POST', `/admin/${table}/:id/archive`, (c, p) => {
         const r = this.sql.one<Row>(`SELECT * FROM ${table} WHERE id = ?`, Number(p.id));
         need(r);
+        if (!core.canBuild(this.sql, c.me!, r!.unit as number | null)) throw new HttpError(403, 'not_allowed');
         this.sql.tx(() => { this.sql.run(`UPDATE ${table} SET status = 'archived', updated_at = ? WHERE id = ?`, now(), r!.id); this.audit(c.me, `${def}.archived`, `${def}:${r!.id}`, { name: r!.name }); });
         return { ok: true };
-      }, { admin: true });
+      }, { build: true });
     }
 
+    // ---------- the organisation tree: departments, jobs and groups. Builders manage what is inside their own units.
+    const coreCall = <T>(fn: () => T): T => { try { return fn(); } catch (e) { if (e instanceof core.CoreError) throw new HttpError(e.code === 'not_found' ? 404 : 422, e.code === 'not_found' ? 'not_found' : 'invalid', { reason: e.code }); throw e; } };
+    const allowed = (c: Ctx, unit: number | null) => { if (!core.canBuild(this.sql, c.me!, unit)) throw new HttpError(403, 'not_allowed'); };
+    R('GET', '/units', () => core.units(this.sql).map(u => ({ ...u, path: core.unitPath(this.sql, u.id) })));
+    R('POST', '/units', async (c) => {
+      const b = await c.body(); const parent = Number(b.parent) || null;
+      allowed(c, parent);
+      return coreCall(() => this.sql.tx(() => { const id = core.createUnit(this.sql, { ...b, parent }); this.audit(c.me, 'unit.created', `unit:${id}`, { name: b.name, kind: b.kind || 'department', parent }); return { id }; }));
+    }, { build: true });
+    R('PUT', '/units/:id', async (c, p) => {
+      const id = Number(p.id), b = await c.body();
+      allowed(c, id);
+      return coreCall(() => this.sql.tx(() => {
+        core.updateUnit(this.sql, id, b);
+        if (b.parent !== undefined) { const to = Number(b.parent) || null; allowed(c, to); core.moveUnit(this.sql, id, to); }
+        this.refreshFolders();
+        this.audit(c.me, 'unit.changed', `unit:${id}`, { name: b.name, kind: b.kind, parent: b.parent });
+        return { ok: true };
+      }));
+    }, { build: true });
+    R('DELETE', '/units/:id', (c, p) => {
+      allowed(c, Number(p.id));
+      return coreCall(() => this.sql.tx(() => { core.deleteUnit(this.sql, Number(p.id)); this.audit(c.me, 'unit.deleted', `unit:${p.id}`, {}); return { ok: true }; }));
+    }, { build: true });
+    R('PUT', '/units/:id/people', async (c, p) => {
+      allowed(c, Number(p.id)); const b = await c.body();
+      return coreCall(() => this.sql.tx(() => { core.setUnitPeople(this.sql, Number(p.id), b.people); this.audit(c.me, 'unit.people', `unit:${p.id}`, { people: b.people }); return { ok: true }; }));
+    }, { build: true });
+    R('PUT', '/units/:id/builders', async (c, p) => {
+      allowed(c, Number(p.id)); const b = await c.body();
+      return coreCall(() => this.sql.tx(() => { core.setUnitBuilders(this.sql, Number(p.id), b.people); this.audit(c.me, 'unit.builders', `unit:${p.id}`, { people: b.people }); return { ok: true }; }));
+    }, { build: true });
+
     // ---------- organisation
-    R('GET', '/admin/people', () => ({ people: this.people().map(p => ({ ...p, microsoft: !!this.sql.value('SELECT ms_oid FROM people WHERE id = ?', p.id) })), departments: this.sql.all('SELECT name, manager FROM departments ORDER BY name') }), { admin: true });
+    R('GET', '/admin/people', () => ({ people: this.people().map(p => ({ ...p, microsoft: !!this.sql.value('SELECT ms_oid FROM people WHERE id = ?', p.id) })), departments: this.sql.all("SELECT name, manager FROM units u WHERE kind = 'department' AND NOT EXISTS (SELECT 1 FROM unit_links l WHERE l.child = u.id) ORDER BY name") }), { admin: true });
     R('POST', '/admin/people', async (c) => this.savePerson(c.me!, null, await c.body()), { admin: true });
     R('PUT', '/admin/people/:id', async (c, p) => this.savePerson(c.me!, Number(p.id), await c.body()), { admin: true });
     R('PUT', '/admin/departments', async (c) => {
@@ -689,6 +759,7 @@ export class TenantDO extends DurableObject {
       this.sql.tx(() => {
         this.sql.run('DELETE FROM departments');
         for (const d of list) if (String(d.name || '').trim()) this.sql.run('INSERT OR REPLACE INTO departments(name, manager) VALUES (?,?)', String(d.name).trim().slice(0, 80), d.manager || null);
+        for (const d of list) { const u = String(d.name || '').trim() && core.ensureUnitPath(this.sql, String(d.name).trim()); if (u) this.sql.run('UPDATE units SET manager = ? WHERE id = ?', d.manager || null, u); }
         this.audit(c.me, 'org.departments', 'org', { departments: list });
       });
       return { ok: true };
@@ -776,6 +847,7 @@ export class TenantDO extends DurableObject {
       let pid = id;
       if (pid) this.sql.run(`UPDATE people SET name = ?, email = ?, department = ?, roles = ?, admin = ?, active = ?${pw ? ', pw_hash = ?' : ''} WHERE id = ?`, name, email, b.department || null, JSON.stringify(roles), b.admin ? 1 : 0, b.active === false ? 0 : 1, ...(pw ? [pw] : []), pid);
       else pid = this.sql.insert('INSERT INTO people(name, email, pw_hash, department, roles, admin, created_at) VALUES (?,?,?,?,?,?,?)', name, email, pw ?? null, b.department || null, JSON.stringify(roles), b.admin ? 1 : 0, now());
+      if (b.department) { const u = core.ensureUnitPath(this.sql, String(b.department).split('/')[0]); if (u) { this.sql.run("DELETE FROM unit_people WHERE person = ? AND unit IN (SELECT id FROM units WHERE kind = 'department')", pid); this.sql.run('INSERT OR IGNORE INTO unit_people(unit, person) VALUES (?,?)', u, pid); } }
       if (pw || b.active === false) this.sql.run('DELETE FROM sessions WHERE person_id = ? AND person_id != ?', pid, me.id);
       this.audit(me, id ? 'person.changed' : 'person.added', `person:${pid}`, { name, email, department: b.department || null, roles, admin: !!b.admin, active: b.active !== false, password_set: !!pw });
       return pid;

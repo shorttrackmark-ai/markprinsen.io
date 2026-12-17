@@ -39,7 +39,7 @@
 
 {#if !def}<div class="page"><div class="skeleton" style="height:320px"></div></div>
 {:else}
-<DefShell {folders} bind:def kind="form" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
+<DefShell {folders} roles={dir.roles || []} bind:def kind="form" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
   {#if def.kind === 'register' && def.version}<UsedBy id={params.id} warn />{/if}
   <FieldsEditor bind:fields={def.fields} {dir} {registers} versioned={!!def.version} />
 </DefShell>

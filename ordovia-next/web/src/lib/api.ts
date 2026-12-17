@@ -22,4 +22,5 @@ export const api = {
   get: <T = any>(p: string) => call<T>('GET', p),
   post: <T = any>(p: string, b: unknown = {}) => call<T>('POST', p, b),
   put: <T = any>(p: string, b: unknown = {}) => call<T>('PUT', p, b),
+  del: <T = any>(p: string) => call<T>('DELETE', p),
 };

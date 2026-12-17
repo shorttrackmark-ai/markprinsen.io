@@ -2,7 +2,7 @@
 import { api, setSignedOutHandler } from './api';
 import { setLang, type Lang } from './i18n.svelte';
 
-export interface Me { id: number; name: string; email: string; department: string | null; roles: string[]; admin: boolean }
+export interface Me { id: number; name: string; email: string; department: string | null; roles: string[]; admin: boolean; builder?: boolean }
 export const session = $state<{ ready: boolean; user: Me | null; company: string; openTasks: number; microsoft: { linkedOrg: boolean; autojoin: boolean; me: boolean }; msEnabled: boolean }>({
   ready: false, user: null, company: 'Ordovia', openTasks: 0, microsoft: { linkedOrg: false, autojoin: false, me: false }, msEnabled: false,
 });

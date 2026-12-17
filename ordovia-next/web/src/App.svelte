@@ -101,7 +101,7 @@
     <div class="scrim" onclick={() => (navOpen = false)} role="presentation"></div>
     <main>
       <header class="topbar"><button class="icon-btn" onclick={() => (navOpen = true)} aria-label={t('nav.menu')}><Menu size={20} /></button><span class="company">{session.company}</span></header>
-      {#if current && current.admin && !session.user.admin}
+      {#if current && current.admin && !(session.user.admin || (session.user.builder && current.pattern.startsWith('/build')))}
         <div class="page"><div class="notice warn">{t('err.admin')}</div></div>
       {:else if !current}
         <div class="page"><h1>{t('err.not_found')}</h1></div>

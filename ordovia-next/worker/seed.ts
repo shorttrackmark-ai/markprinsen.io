@@ -1,6 +1,7 @@
 // Demo company: departments, people, a supplier register, and three processes (leave, purchasing, incident with
 // corrective action). The cases are created by the real engine, so the audit trail is genuine.
 import { TABLE, type TenantDO, type Me } from './tenant';
+import { upgradeCore, createUnit, setUnitPeople, setUnitBuilders } from './core';
 import type { Field, FormBody, ProcessBody } from '../shared/model';
 import { now } from './util';
 
@@ -19,6 +20,7 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
   const daan = person('Daan Visser', 'daan@example.com', dep.ops, [role.manager]);
   const eva = person('Eva Mulder', 'eva@example.com', dep.fin, [role.finance]);
   for (const [d, m] of [[dep.board, admin.id], [dep.sales, anna], [dep.ops, daan], [dep.fin, eva]] as const) sql.run('INSERT INTO departments(name, manager) VALUES (?,?)', d, m);
+  upgradeCore(sql);   // the departments are units from here on: managers are found there
 
   const review = (days: number) => new Date(Date.now() + days * 86400_000).toISOString().slice(0, 10);
   const publish = (def: 'form' | 'process', id: number, note: string) => {
@@ -269,4 +271,13 @@ export function seedDemo(t: TenantDO, admin: Me, demoPw: string, lang: 'nl' | 'e
   asset(L('Gereedschap', 'Tools'), L('Keuringsplichtig gereedschap.', 'Tools that must be inspected.'), L('Operatie/Veiligheid', 'Operations/Safety'), [L('veiligheid', 'safety'), L('wettelijk', 'legal')], [['Boormachine B7', 'GRD-0007'], ['Slijptol S3', 'GRD-0003']]);
   asset(L('Klanten', 'Customers'), L('Klanten met klantnummer.', 'Customers with customer number.'), L('Verkoop/Orders', 'Sales/Orders'), [L('klant', 'customer')], [['Bakkerij Smit', 'KLT-1001'], ['Van Dijk Installatie', 'KLT-1002']]);
   asset(L('Certificaten', 'Certificates'), L('Certificaten en keurmerken.', 'Certificates and marks.'), L('Kwaliteit/Audits', 'Quality/Audits'), [L('wettelijk', 'legal')], [['ISO 9001', 'CRT-0001'], ['VCA**', 'CRT-0002']]);
+
+  // ---- jobs and groups in the organisation tree, and a builder: Daan (manager Operations) may build in Operations and everything below it
+  upgradeCore(sql);
+  const unitOf = (n: string) => sql.value<number>("SELECT id FROM units WHERE kind = 'department' AND lower(name) = lower(?) ORDER BY id", n)!;
+  const buyer = createUnit(sql, { kind: 'job', name: L('Inkoper', 'Buyer'), parent: unitOf(L('Inkoop', 'Purchasing')) });
+  const keeper = createUnit(sql, { kind: 'job', name: L('Magazijnbeheerder', 'Warehouse keeper'), parent: unitOf(dep.ops) });
+  const safety = createUnit(sql, { kind: 'group', name: L('Veiligheidscommissie', 'Safety committee'), parent: unitOf(dep.board) });
+  setUnitPeople(sql, keeper, [carla]); setUnitPeople(sql, safety, [daan, eva, admin.id]); setUnitPeople(sql, buyer, []);
+  setUnitBuilders(sql, unitOf(dep.ops), [daan]);
 }

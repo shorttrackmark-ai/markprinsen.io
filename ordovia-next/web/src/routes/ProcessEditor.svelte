@@ -123,7 +123,7 @@
 
 {#if !def}<div class="page"><div class="skeleton" style="height:320px"></div></div>
 {:else}
-<DefShell {folders} bind:def kind="process" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
+<DefShell {folders} roles={dir.roles || []} bind:def kind="process" people={dir.people} departments={dir.departments} {problems} {saving} {dirty} onsave={save} onpublish={publish} onarchive={archive}>
   <div class="card pad stack">
     <label class="field"><span class="label">{t('b.purpose')}</span><textarea class="input" rows="2" bind:value={def.purpose}></textarea></label>
     <div class="grid-2">

@@ -58,4 +58,20 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE forms ADD COLUMN owner_process INTEGER;
   `,
+  // 4: the core. The organisation as one tree (departments, jobs, groups; several parents allowed), who may build where,
+  // register access by role, and relations between items in a table of their own (so one field can point to many items)
+  `
+  CREATE TABLE units (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, abbreviation TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+    manager INTEGER, active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE unit_links (parent INTEGER NOT NULL, child INTEGER NOT NULL, PRIMARY KEY (parent, child));
+  CREATE TABLE unit_people (unit INTEGER NOT NULL, person INTEGER NOT NULL, PRIMARY KEY (unit, person));
+  CREATE TABLE unit_builders (unit INTEGER NOT NULL, person INTEGER NOT NULL, PRIMARY KEY (unit, person));
+  ALTER TABLE forms ADD COLUMN unit INTEGER;
+  ALTER TABLE processes ADD COLUMN unit INTEGER;
+  ALTER TABLE forms ADD COLUMN access TEXT NOT NULL DEFAULT '{}';
+  CREATE TABLE links (src INTEGER NOT NULL, field TEXT NOT NULL, dst INTEGER NOT NULL, PRIMARY KEY (src, field, dst));
+  CREATE INDEX ix_links_dst ON links(dst);
+  CREATE INDEX ix_unit_links_child ON unit_links(child);
+  `,
 ];
