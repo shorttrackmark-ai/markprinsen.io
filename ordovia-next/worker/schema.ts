@@ -74,4 +74,10 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX ix_links_dst ON links(dst);
   CREATE INDEX ix_unit_links_child ON unit_links(child);
   `,
+  // 5: files. One store for everything that is uploaded (form attachments, photos, signatures); folders follow.
+  // A file is kept in pieces of 1 MB, because one database row may not be larger than 2 MB.
+  `
+  CREATE TABLE files (id INTEGER PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, folder INTEGER, created_by INTEGER, created_at TEXT NOT NULL);
+  CREATE TABLE file_chunks (file INTEGER NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (file, seq));
+  `,
 ];

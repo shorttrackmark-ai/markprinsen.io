@@ -32,7 +32,9 @@ export interface Clause { field: string; op: Op; value?: string | number | boole
 export interface Cond { clauses: Clause[]; any?: boolean; formula?: string }
 
 // ---------------------------------------------------------------- forms
-export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'choice' | 'multi' | 'yesno' | 'person' | 'record' | 'calc' | 'section' | 'scan' | 'email' | 'phone' | 'amount' | 'info';
+export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'choice' | 'multi' | 'yesno' | 'person' | 'record' | 'calc' | 'section' | 'scan' | 'email' | 'phone' | 'amount' | 'info'
+  | 'time' | 'datetime' | 'url' | 'slider' | 'color' | 'rating' | 'file' | 'photo' | 'signature'
+  | 'image' | 'link' | 'definition' | 'registerlist' | 'richtext';
 export interface Field {
   key: string;
   label: string;
@@ -46,6 +48,19 @@ export interface Field {
   showWhen?: Cond | null;      // visibility rule
   editWhen?: Cond | null;      // editable only while this holds; otherwise shown read-only
   text?: string;               // info: the explanation text
+  display?: 'radio' | 'dropdown' | 'checkbox' | 'switch'; // choice: radios or a dropdown; multi: checkboxes or a dropdown; yesno: checkbox or switch
+  multiple?: boolean;          // file / photo / person / record: more than one
+  accept?: string;             // file: allowed types, e.g. ".pdf,image/*"
+  step?: number | null;        // slider / number step
+  placeholder?: string;
+  // content elements (show something, hold no value)
+  src?: number | null;         // image: an uploaded file
+  url?: string;                // image: an address instead of a file; link: where it goes
+  alt?: string;
+  width?: number;              // image: percent of the form width
+  doc?: unknown;               // richtext: the formatted text (editor document)
+  itemId?: number | null;      // definition: the item of the register it shows
+  columns?: string[];          // registerlist: the fields to show
   rule?: Cond | null;          // validation rule; message below
   ruleMessage?: string;
   role?: string | null;        // person: only people with this role
@@ -53,7 +68,12 @@ export interface Field {
   half?: boolean;              // half width
 }
 /** Elements that show something but hold no value. */
-export const isLayout = (f: { type: string }) => f.type === 'section' || f.type === 'info';
+export const CONTENT_TYPES = ['section', 'info', 'image', 'link', 'definition', 'registerlist', 'richtext'];
+export const isLayout = (f: { type: string }) => CONTENT_TYPES.includes(f.type);
+/** A stored file as it is kept in a value. */
+export interface FileRef { id: number; name: string; mime: string; size: number }
+export const FILE_TYPES = ['file', 'photo', 'signature'];
+export const isFile = (f: { type: string }) => FILE_TYPES.includes(f.type);
 export interface FormBody { kind: 'step' | 'register'; fields: Field[] }
 export type Form = Definition & FormBody;
 

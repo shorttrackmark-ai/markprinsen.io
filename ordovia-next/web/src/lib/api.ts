@@ -24,3 +24,14 @@ export const api = {
   put: <T = any>(p: string, b: unknown = {}) => call<T>('PUT', p, b),
   del: <T = any>(p: string) => call<T>('DELETE', p),
 };
+
+/** Upload one file (the raw bytes). Returns the stored file: its id, name, type and size. */
+export async function uploadFile(blob: Blob, name: string): Promise<{ id: number; name: string; mime: string; size: number }> {
+  let res: Response;
+  try { res = await fetch(`/api/files?name=${encodeURIComponent(name)}&mime=${encodeURIComponent(blob.type || 'application/octet-stream')}`, { method: 'POST', headers: { 'x-ordovia': '1', 'content-type': 'application/octet-stream' }, body: blob, credentials: 'same-origin' }); }
+  catch { throw new ApiError(0, 'offline'); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data?.error || 'server', data || {});
+  return data;
+}
+export const fileUrl = (id: number) => '/api/files/' + id;

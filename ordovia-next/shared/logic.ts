@@ -1,7 +1,7 @@
 // Ordovia Next – pure logic shared by the Worker (enforced) and the browser (instant feedback).
 import { expr } from './expr';
 import type { Cond, Clause, Field, FormBody, ProcessBody, Step, Assignee } from './model';
-import { KEY_RE, isLayout } from './model';
+import { KEY_RE, isLayout, isFile, type FileRef } from './model';
 
 type Ctx = Record<string, unknown>;
 
@@ -64,11 +64,26 @@ function coerce(f: Field, v: unknown): { value: unknown; error?: string } {
     case 'amount': { const n = num(v); return n == null ? { value: null, error: 'number' } : { value: Math.round(n * 100) / 100 }; }
     case 'email': { const s = String(v).trim(); return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) ? { value: s } : { value: null, error: 'email' }; }
     case 'phone': { const s = String(v).trim(); return /^\+?[0-9 ()\-./]{6,20}$/.test(s) ? { value: s } : { value: null, error: 'phone' }; }
+    case 'time': return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? { value: String(v) } : { value: null, error: 'time' };
+    case 'datetime': return /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d/.test(String(v)) ? { value: String(v).slice(0, 16) } : { value: null, error: 'date' };
+    case 'url': { try { const u = new URL(String(v).trim()); return u.protocol === 'http:' || u.protocol === 'https:' ? { value: u.toString() } : { value: null, error: 'url' }; } catch { return { value: null, error: 'url' }; } }
+    case 'color': return /^#[0-9a-fA-F]{6}$/.test(String(v)) ? { value: String(v).toLowerCase() } : { value: null, error: 'color' };
+    case 'slider': { const n = num(v); if (n == null) return { value: null, error: 'number' }; return { value: Math.min(f.max ?? 100, Math.max(f.min ?? 0, n)) }; }
+    case 'rating': { const n = num(v); const top = f.max ?? 5; return n != null && Number.isInteger(n) && n >= 1 && n <= top ? { value: n } : { value: null, error: 'number' }; }
+    case 'file': case 'photo': case 'signature': {
+      const a = (Array.isArray(v) ? v : [v]) as Partial<FileRef>[];
+      if (!a.every(x => x && typeof x === 'object' && Number.isInteger(x.id) && (x.id as number) > 0)) return { value: null, error: 'file' };
+      const max = f.type === 'file' && f.multiple ? 20 : 1;
+      return a.length > max ? { value: null, error: 'file' } : { value: a.map(x => ({ id: x.id as number, name: '', mime: '', size: 0 })) };
+    }
     case 'yesno': return { value: v === true || v === 'true' || v === 1 || v === 'yes' };
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? { value: String(v) } : { value: null, error: 'date' };
     case 'choice': return (f.options || []).includes(String(v)) ? { value: String(v) } : { value: null, error: 'option' };
     case 'multi': { const a = (Array.isArray(v) ? v : [v]).map(String); return a.every(x => (f.options || []).includes(x)) ? { value: a } : { value: [], error: 'option' }; }
-    case 'person': case 'record': { const n = Number(v); return Number.isInteger(n) && n > 0 ? { value: n } : { value: null, error: 'option' }; }
+    case 'person': case 'record': {
+      if (f.multiple) { const a = (Array.isArray(v) ? v : [v]).map(Number); return a.every(n => Number.isInteger(n) && n > 0) ? { value: [...new Set(a)] } : { value: [], error: 'option' }; }
+      const n = Number(v); return Number.isInteger(n) && n > 0 ? { value: n } : { value: null, error: 'option' };
+    }
     default: return { value: String(v).slice(0, 20000) };
   }
 }
@@ -94,7 +109,7 @@ export function validate(form: FormBody, values: Ctx, visible: Record<string, bo
     if (f.type === 'number') {
       if (f.min != null && (v as number) < f.min) errors[f.key] = `min:${f.min}`;
       else if (f.max != null && (v as number) > f.max) errors[f.key] = `max:${f.max}`;
-    } else if (f.type === 'amount') {
+    } else if (f.type === 'amount' || f.type === 'slider') {
       if (f.min != null && (v as number) < f.min) errors[f.key] = `min:${f.min}`;
       else if (f.max != null && (v as number) > f.max) errors[f.key] = `max:${f.max}`;
     } else if (f.type === 'text' || f.type === 'textarea' || f.type === 'scan') {
@@ -115,6 +130,18 @@ export function finalize(form: FormBody, input: Ctx, context: Ctx, lookup: (f: F
     const c = coerce(f, input?.[f.key]);
     raw[f.key] = c.value;
     if (c.error) errors[f.key] = c.error;
+    if (isFile(f) && Array.isArray(c.value)) {
+      // the stored file is the truth: its name, type and size come from the lookup, not from the client
+      const refs: unknown[] = [];
+      for (const r of c.value as FileRef[]) { const hit = lookup(f, r.id); if (hit) refs.push(hit.data); else errors[f.key] = 'file'; }
+      raw[f.key] = errors[f.key] ? null : refs;
+    }
+    if ((f.type === 'person' || f.type === 'record') && f.multiple) {
+      const ids = (Array.isArray(c.value) ? c.value : []) as number[], labels: string[] = [];
+      for (const id of ids) { const hit = lookup(f, id); if (hit) labels.push(hit.label); else errors[f.key] = 'option'; }
+      raw[f.key + '_label'] = labels;
+      continue;
+    }
     if ((f.type === 'person' || f.type === 'record') && c.value != null) {
       const hit = lookup(f, c.value as number);
       if (!hit) { errors[f.key] = 'option'; raw[f.key] = null; continue; }

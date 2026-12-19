@@ -5,7 +5,7 @@ import { Sql, HttpError, json, now, parse, hashPassword, verifyPassword, randomT
 import { MIGRATIONS } from './schema';
 import { eventHash, GENESIS, verifyChain, type AuditEvent } from '../shared/audit';
 import { finalize, formProblems, processProblems, enter, proceed, type CaseState, type Lookup } from '../shared/logic';
-import { KEY_RE, isLayout, type Assignee, type Field, type FormBody, type ProcessBody, type Step, type Person } from '../shared/model';
+import { KEY_RE, isLayout, isFile, type Assignee, type Field, type FormBody, type ProcessBody, type Step, type Person } from '../shared/model';
 import type { MsIdentity } from './msauth';
 import { seedDemo } from './seed';
 import { cleanFolder, cleanTags } from '../shared/classify';
@@ -13,6 +13,7 @@ import { expr } from '../shared/expr';
 import * as core from './core';
 
 const SESSION_DAYS = 14;
+const CHUNK = 1024 * 1024, MAX_FILE = 15 * 1024 * 1024;
 export const TABLE = { form: 'forms', process: 'processes' } as const;
 type Row = Record<string, unknown>;
 interface Me { id: number; name: string; email: string; department: string | null; roles: string[]; admin: boolean; builder?: boolean }
@@ -241,6 +242,10 @@ export class TenantDO extends DurableObject {
         if (!p || (f.role && !parse<string[]>(p.roles, []).some(r => r.toLowerCase() === f.role!.toLowerCase()))) return null;
         return { label: p.name as string, data: { name: p.name, email: p.email, department: p.department } };
       }
+      if (isFile(f)) {
+        const x = this.sql.one<Row>('SELECT id, name, mime, size FROM files WHERE id = ?', id);
+        return x ? { label: x.name as string, data: { id: x.id, name: x.name, mime: x.mime, size: x.size } } : null;
+      }
       const r = this.sql.one<Row>('SELECT id, data FROM records WHERE id = ? AND form_id = ?', id, f.recordForm);
       if (!r) return null;
       const data = parse<Row>(r.data, {});
@@ -386,6 +391,36 @@ export class TenantDO extends DurableObject {
     const R = this.route.bind(this);
     const need = (cond: unknown, status = 404, msg = 'not_found') => { if (!cond) throw new HttpError(status, msg); };
     const lang = () => this.setting('lang') || 'nl';
+
+    // ---------- files (uploads from forms: attachments, photos, signatures). Raw body in, raw body out.
+    R('POST', '/files', async (c) => {
+      const name = (c.url.searchParams.get('name') || 'bestand').replace(/[\/\r\n"]/g, '_').slice(0, 160) || 'bestand';
+      const mime = (c.url.searchParams.get('mime') || 'application/octet-stream').toLowerCase().replace(/[^a-z0-9.+\-/]/g, '').slice(0, 100) || 'application/octet-stream';
+      const buf = await c.req.arrayBuffer();
+      if (!buf.byteLength) throw new HttpError(422, 'empty_file');
+      if (buf.byteLength > MAX_FILE) throw new HttpError(413, 'file_too_big');
+      const id = this.sql.tx(() => {
+        const fid = this.sql.insert('INSERT INTO files(name, mime, size, created_by, created_at) VALUES (?,?,?,?,?)', name, mime, buf.byteLength, c.me!.id, now());
+        for (let o = 0, seq = 0; o < buf.byteLength; o += CHUNK, seq++) this.sql.run('INSERT INTO file_chunks(file, seq, data) VALUES (?,?,?)', fid, seq, buf.slice(o, o + CHUNK));
+        this.audit(c.me, 'file.uploaded', `file:${fid}`, { name, mime, size: buf.byteLength });
+        return fid;
+      });
+      return { id, name, mime, size: buf.byteLength };
+    });
+    R('GET', '/files/:id', (c, p) => {
+      const f = this.sql.one<Row>('SELECT id, name, mime, size FROM files WHERE id = ?', Number(p.id));
+      need(f);
+      const parts = this.sql.all<{ data: ArrayBuffer }>('SELECT data FROM file_chunks WHERE file = ? ORDER BY seq', f!.id);
+      const bytes = new Uint8Array(f!.size as number); let o = 0;
+      for (const x of parts) { bytes.set(new Uint8Array(x.data), o); o += x.data.byteLength; }
+      // only images (not svg) and pdf may open in the page; everything else downloads, so an upload can never run as a page
+      const mime = String(f!.mime), inline = /^image\/(png|jpeg|gif|webp)$/.test(mime) || mime === 'application/pdf';
+      return new Response(bytes, { headers: {
+        'content-type': inline ? mime : 'application/octet-stream', 'content-length': String(bytes.byteLength), 'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'cache-control': 'private, max-age=3600',
+        'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(String(f!.name))}`,
+      } });
+    });
 
     // ---------- session
     R('GET', '/me', (c) => ({
