@@ -47,3 +47,11 @@ export function toast(text: string, tone: 'ok' | 'danger' | 'info' = 'ok') {
   toasts.push({ id, text, tone });
   setTimeout(() => { const i = toasts.findIndex(t => t.id === id); if (i >= 0) toasts.splice(i, 1); }, 3600);
 }
+
+/** The organisation tree, loaded once: used for the department colours and paths everywhere. */
+import type { UnitRow } from './units';
+export const org = $state<{ units: UnitRow[]; loaded: boolean }>({ units: [], loaded: false });
+export async function loadUnits(force = false) {
+  if (org.loaded && !force) return;
+  try { org.units = await api.get<UnitRow[]>('/units'); org.loaded = true; } catch { /* the colours fall back to grey */ }
+}

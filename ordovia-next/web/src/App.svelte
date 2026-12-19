@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, type Component } from 'svelte';
-  import { Inbox, Workflow, Database, Users, ShieldCheck, Settings, LogOut, Menu, X, Sun, Moon, Layers } from 'lucide-svelte';
-  import { session, loadSession, route, match, toasts } from './lib/state.svelte';
+  import { Inbox, CirclePlus, Search, FolderTree, ShieldCheck, Settings, LogOut, Sun, Moon } from 'lucide-svelte';
+  import { session, loadSession, route, match, toasts, go, loadUnits } from './lib/state.svelte';
   import { t } from './lib/i18n.svelte';
   import { api } from './lib/api';
   import Login from './routes/Login.svelte';
@@ -9,7 +9,11 @@
   // Screens are loaded on demand, so the first paint stays small.
   const routes: [string, () => Promise<{ default: Component<any> }>, boolean?][] = [
     ['/', () => import('./routes/Home.svelte')],
+    ['/start', () => import('./routes/StartList.svelte')],
     ['/start/:id', () => import('./routes/Start.svelte')],
+    ['/search', () => import('./routes/Search.svelte')],
+    ['/inrichten', () => import('./routes/Explorer.svelte'), true],
+    ['/inrichten/:id', () => import('./routes/Explorer.svelte'), true],
     ['/task/:id', () => import('./routes/Task.svelte')],
     ['/cases', () => import('./routes/Cases.svelte')],
     ['/cases/:id', () => import('./routes/Case.svelte')],
@@ -42,7 +46,7 @@
     c.load().then(m => { Page = m.default; pageKey = key; });
   });
 
-  let navOpen = $state(false);
+  let menuOpen = $state(false);
   let theme = $state<'light' | 'dark' | ''>((() => { try { return (localStorage.getItem('ordovia.theme') as 'light' | 'dark') || ''; } catch { return ''; } })());
   $effect(() => { if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme; });
   const toggleTheme = () => {
@@ -50,22 +54,23 @@
     theme = dark ? 'light' : 'dark';
     try { localStorage.setItem('ordovia.theme', theme); } catch { /* ignore */ }
   };
-  $effect(() => { route.path; navOpen = false; });
+  $effect(() => { route.path; menuOpen = false; });
+  $effect(() => { if (session.user) loadUnits(); });
   onMount(loadSession);
 
   async function signOut() { await api.post('/auth/logout').catch(() => {}); session.user = null; location.hash = '#/'; }
 
-  // five places: your work, the processes, the registers, the organisation, the company map
-  const isReg = (p: string) => p.startsWith('/registers') || p.startsWith('/build/forms');
-  const isProc = (p: string) => p.startsWith('/handbook') || p.startsWith('/build/processes') || p.startsWith('/cases') || p.startsWith('/start');
+  // Four places, the same on every screen: your work, starting something, finding something, and (for builders) setting things up.
+  const builder = $derived(!!(session.user?.admin || session.user?.builder));
+  const setup = (p: string) => ['/inrichten', '/build', '/handbook', '/registers', '/org', '/map', '/assurance'].some(x => p === x || p.startsWith(x + '/') || p.startsWith(x + '?'));
   const nav = $derived([
-    { href: '/', icon: Inbox, label: t('nav.home'), badge: session.openTasks, on: route.path === '/' || route.path.startsWith('/task') },
-    { href: '/handbook', icon: Workflow, label: t('nav.processes'), on: isProc(route.path) },
-    { href: '/registers', icon: Database, label: t('nav.registers'), on: isReg(route.path) },
-    ...(session.user?.admin ? [{ href: '/org', icon: Users, label: t('nav.org'), on: route.path.startsWith('/org') }] : []),
-    { href: '/map', icon: Layers, label: t('nav.map'), on: route.path.startsWith('/map') },
+    { href: '/', icon: Inbox, label: t('nav.work'), badge: session.openTasks, on: route.path === '/' || route.path.startsWith('/task') || route.path.startsWith('/cases') },
+    { href: '/start', icon: CirclePlus, label: t('nav.start'), on: route.path.startsWith('/start') },
+    { href: '/search', icon: Search, label: t('nav.search'), on: route.path.startsWith('/search') || (!builder && setup(route.path)) },
+    ...(builder ? [{ href: '/inrichten', icon: FolderTree, label: t('nav.build'), on: setup(route.path) }] : []),
   ]);
-  const active = (href: string, exact = false) => (exact ? route.path === href : route.path === href || route.path.startsWith(href + '/'));
+  /** Ctrl+K (or Cmd+K) opens the search from anywhere. */
+  function keys(e: KeyboardEvent) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); go('/search'); } }
   const initials = (n: string) => n.split(/\s+/).filter(Boolean).map(s => s[0]).slice(0, 2).join('').toUpperCase();
 </script>
 
@@ -74,29 +79,30 @@
 {:else if !session.user}
   <Login />
 {:else}
-  <div class="shell" class:nav-open={navOpen}>
-    <aside class="side">
-      <div class="brand"><span class="logo">O</span><span class="company">{session.company}</span>
-        <button class="icon-btn close" onclick={() => (navOpen = false)} aria-label={t('close')}><X size={18} /></button></div>
-      <nav aria-label="Ordovia">
-        {#each nav as n}
-          <a href={'#' + n.href} class="nav" class:on={n.on}><n.icon size={18} strokeWidth={1.8} /><span>{n.label}</span>{#if n.badge}<b class="count">{n.badge}</b>{/if}</a>
-        {/each}
+  <div class="shell">
+    <header class="top">
+      <a class="brand" href="#/"><span class="logo">{(session.company || 'O').trim()[0]?.toUpperCase()}</span><span class="company">{session.company}</span></a>
+      <nav class="tabs" aria-label="Ordovia">
+        {#each nav as n}<a href={'#' + n.href} class="tab" class:on={n.on} aria-current={n.on ? 'page' : undefined}><n.icon size={17} strokeWidth={1.9} /><span>{n.label}</span>{#if n.badge}<b class="count">{n.badge}</b>{/if}</a>{/each}
       </nav>
-      <div class="me">
-        <a href="#/settings" class="who" class:on={active('/settings')}><span class="avatar">{initials(session.user.name)}</span>
-          <span class="who-text"><b>{session.user.name}</b><small>{session.user.department || session.user.email}</small></span><Settings size={16} /></a>
-        <div class="row tools">
-          {#if session.user.admin}<a class="icon-btn" href="#/assurance" title={t('nav.assurance')} aria-label={t('nav.assurance')}><ShieldCheck size={17} /></a>{/if}
-          <button class="icon-btn" onclick={toggleTheme} title={t('nav.theme')} aria-label={t('nav.theme')}><Sun size={17} class="sun" /><Moon size={17} class="moon" /></button>
-          <button class="btn ghost sm" onclick={signOut}><LogOut size={15} />{t('nav.signout')}</button>
-        </div>
+      <span class="spacer"></span>
+      <a class="kbd hide-s" href="#/search" title={t('nav.searchAll')}>Ctrl K</a>
+      <div class="acct">
+        <button class="avatar" onclick={() => (menuOpen = !menuOpen)} aria-expanded={menuOpen} aria-label={session.user.name} title={session.user.name}>{initials(session.user.name)}</button>
+        {#if menuOpen}
+          <div class="menu" role="menu">
+            <div class="who"><b>{session.user.name}</b><small>{session.user.department || session.user.email}</small></div>
+            <a href="#/settings" role="menuitem"><Settings size={16} />{t('nav.settings')}</a>
+            {#if session.user.admin}<a href="#/assurance" role="menuitem"><ShieldCheck size={16} />{t('nav.assurance')}</a>{/if}
+            <button role="menuitem" onclick={toggleTheme}><Sun size={16} class="sun" /><Moon size={16} class="moon" />{t('nav.theme')}</button>
+            <button role="menuitem" onclick={signOut}><LogOut size={16} />{t('nav.signout')}</button>
+          </div>
+        {/if}
       </div>
-    </aside>
-    <div class="scrim" onclick={() => (navOpen = false)} role="presentation"></div>
+    </header>
+    {#if menuOpen}<div class="scrim" onclick={() => (menuOpen = false)} role="presentation"></div>{/if}
     <main>
-      <header class="topbar"><button class="icon-btn" onclick={() => (navOpen = true)} aria-label={t('nav.menu')}><Menu size={20} /></button><span class="company">{session.company}</span></header>
-      {#if current && current.admin && !(session.user.admin || (session.user.builder && current.pattern.startsWith('/build')))}
+      {#if current && current.admin && !(session.user.admin || (session.user.builder && (current.pattern.startsWith('/build') || current.pattern.startsWith('/inrichten'))))}
         <div class="page"><div class="notice warn">{t('err.admin')}</div></div>
       {:else if !current}
         <div class="page"><h1>{t('err.not_found')}</h1></div>
@@ -106,8 +112,13 @@
         <div class="page"><div class="skeleton" style="height:28px;width:220px"></div><div class="skeleton" style="height:180px;margin-top:20px"></div></div>
       {/if}
     </main>
+    <nav class="bottom" aria-label="Ordovia">
+      {#each nav as n}<a href={'#' + n.href} class:on={n.on} aria-current={n.on ? 'page' : undefined}><span class="bi"><n.icon size={22} strokeWidth={1.9} />{#if n.badge}<b class="count">{n.badge}</b>{/if}</span><span>{n.label}</span></a>{/each}
+    </nav>
   </div>
 {/if}
+
+<svelte:window onkeydown={keys} />
 
 <div class="toasts" aria-live="polite">
   {#each toasts as m (m.id)}<div class="toast {m.tone}">{m.text}</div>{/each}
@@ -115,32 +126,29 @@
 
 <style>
   .boot { height: 100vh; display: grid; place-items: center; }
-  .logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 3px; background: #fff; color: var(--navy) !important; color: var(--accent-ink); font-weight: 760; font-size: 15px; flex: none; }
-  .shell { display: grid; grid-template-columns: var(--side) 1fr; min-height: 100vh; }
-  .side { --ink: var(--navy-ink); --ink-2: #d3dcea; --muted: var(--navy-muted); --faint: #7f93b1; --line: #2a4472; --surface-2: var(--navy-2); --accent-soft: #2a4a7d; --accent-strong: #ffffff; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px; padding: 16px 12px; border-right: 0; background: var(--navy); color: var(--navy-ink); overflow-y: auto; }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
-  .company { font-weight: 680; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .brand .close { display: none; margin-left: auto; }
-  nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
-  .group { padding: 18px 10px 6px; } .group.first { padding-top: 4px; }
-  .nav { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 4px; color: var(--ink-2); font-weight: 540; text-decoration: none !important; }
-  .nav:hover { background: var(--surface-2); color: var(--ink); }
-  .nav.on { background: var(--navy-2); color: #fff; box-shadow: inset 3px 0 0 #7fb0ee; }
-  .nav span { flex: 1; }
-  .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 3px; background: #fff; color: var(--navy); font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
-  .me { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
-  .who { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 4px; color: var(--muted); text-decoration: none !important; }
-  .who:hover, .who.on { background: var(--surface-2); }
-  .who-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .who-text b { color: var(--ink); font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .who-text small { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .avatar { width: 32px; height: 32px; border-radius: 3px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-size: 12px; font-weight: 680; flex: none; }
-  .tools { justify-content: space-between; padding: 0 4px; }
+  .logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 3px; background: var(--navy); color: #fff; font-weight: 760; font-size: 15px; flex: none; }
+  .shell { min-height: 100vh; display: flex; flex-direction: column; }
+  .top { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 22px; padding: 0 max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left)); background: var(--surface); border-bottom: 1px solid var(--line); min-height: 56px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none !important; margin-right: 6px; }
+  .company { font-weight: 680; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabs { display: flex; gap: 4px; align-self: stretch; }
+  .tab { display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--ink-2); font-weight: 540; text-decoration: none !important; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .tab:hover { color: var(--ink); background: var(--surface-2); }
+  .tab.on { color: var(--ink); font-weight: 680; border-bottom-color: var(--accent); }
+  .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 3px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; display: grid; place-items: center; }
+  .kbd { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 3px 7px; text-decoration: none !important; }
+  .acct { position: relative; }
+  .avatar { width: 34px; height: 34px; border-radius: 4px; display: grid; place-items: center; background: var(--accent-soft); border: 0; color: var(--accent-strong); font: 700 12.5px var(--font); cursor: pointer; }
+  .menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; min-width: 240px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow-lg); padding: 6px; display: flex; flex-direction: column; }
+  .menu .who { display: flex; flex-direction: column; padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; } .menu .who small { color: var(--muted); }
+  .menu a, .menu button { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 0; background: none; color: var(--ink); font: 500 14px var(--font); text-align: left; cursor: pointer; border-radius: 3px; text-decoration: none !important; }
+  .menu a:hover, .menu button:hover { background: var(--surface-2); }
+  .scrim { position: fixed; inset: 0; z-index: 35; }
+  .bottom { display: none; }
   :global(.moon) { display: none; }
   :global(:root[data-theme='dark'] .sun) { display: none; } :global(:root[data-theme='dark'] .moon) { display: inline; }
   main { min-width: 0; }
-  .topbar { display: none; }
-  .scrim { display: none; }
+
   :global(.page) { max-width: 1120px; margin: 0 auto; padding: 36px max(24px, env(safe-area-inset-right)) 72px max(24px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 28px; }
   :global(.page.wide) { max-width: 1440px; }
   :global(.page-head) { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
@@ -150,13 +158,14 @@
   .toast { padding: 11px 16px; border-radius: 4px; background: var(--ink); color: var(--bg); font-weight: 560; box-shadow: var(--shadow-lg); animation: rise .2s ease-out; max-width: 380px; }
   .toast.danger { background: var(--danger); color: #fff; }
   @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
-  @media (max-width: 880px) {
-    .shell { grid-template-columns: 1fr; }
-    .side { position: fixed; inset: 0 auto 0 0; width: min(300px, 86vw); z-index: 50; transform: translateX(-105%); transition: transform .2s ease; box-shadow: var(--shadow-lg); padding-top: max(16px, env(safe-area-inset-top)); }
-    .nav-open .side { transform: none; }
-    .nav-open .scrim { display: block; position: fixed; inset: 0; background: rgb(0 0 0 / .35); z-index: 40; }
-    .brand .close { display: inline-grid; }
-    .topbar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 30; padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); background: var(--surface); border-bottom: 1px solid var(--line); }
-    :global(.page) { padding: 22px max(16px, env(safe-area-inset-right)) 56px max(16px, env(safe-area-inset-left)); gap: 22px; }
+  @media (max-width: 760px) {
+    .tabs, .kbd { display: none; }
+    .top { padding-top: env(safe-area-inset-top); min-height: 52px; }
+    .bottom { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; background: var(--surface); border-top: 1px solid var(--line); padding: 4px 4px max(8px, env(safe-area-inset-bottom)); }
+    .bottom a { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; min-height: 52px; color: var(--muted); font-size: 12px; font-weight: 560; text-decoration: none !important; }
+    .bottom a.on { color: var(--accent); font-weight: 700; }
+    .bi { position: relative; display: grid; } .bi .count { position: absolute; left: 60%; top: -6px; height: 17px; min-width: 17px; font-size: 10.5px; padding: 0 4px; }
+    main { padding-bottom: 76px; }
+    :global(.page) { padding: 20px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); gap: 20px; }
   }
 </style>

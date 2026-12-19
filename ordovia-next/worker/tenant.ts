@@ -259,10 +259,10 @@ export class TenantDO extends DurableObject {
     return tasks.some(t => t.done_by === me.id || (t.status === 'open' && this.matches(me, parse(t.assignee, { kind: 'starter' }), { starter: cs.starter as number, data })));
   }
   openTasksFor(me: Me) {
-    const rows = this.sql.all<Row>(`SELECT t.id, t.name, t.type, t.assignee, t.due_at, t.created_at, t.case_id, c.title, c.starter, c.data, p.name AS process
+    const rows = this.sql.all<Row>(`SELECT t.id, t.name, t.type, t.assignee, t.due_at, t.created_at, t.case_id, c.title, c.starter, c.data, c.seq, p.code AS process_code, p.unit AS unit, p.name AS process
       FROM tasks t JOIN cases c ON c.id = t.case_id JOIN processes p ON p.id = c.process_id WHERE t.status = 'open' ORDER BY coalesce(t.due_at, '9999'), t.id`);
     return rows.filter(t => this.matches(me, parse(t.assignee, { kind: 'starter' }), { starter: t.starter as number, data: parse(t.data, {}) }))
-      .map(t => ({ id: t.id, name: t.name, type: t.type, case_id: t.case_id, title: t.title, process: t.process, due_at: t.due_at, created_at: t.created_at, overdue: !!(t.due_at && (t.due_at as string) < now()) }));
+      .map(t => ({ id: t.id, name: t.name, type: t.type, case_id: t.case_id, title: t.title, process: t.process, unit: t.unit ?? null, ref: runRef(t.process_code as string, t.seq as number), due_at: t.due_at, created_at: t.created_at, overdue: !!(t.due_at && (t.due_at as string) < now()) }));
   }
 
   /** Engine adapter: writes tasks and audit events for one case. */
@@ -432,7 +432,7 @@ export class TenantDO extends DurableObject {
     // ---------- everyone
     R('GET', '/home', (c) => {
       const me = c.me!;
-      const startable = this.sql.all<Row>("SELECT id, name, description, department, folder, tags FROM processes WHERE status = 'active' ORDER BY name").map(p => ({ ...p, tags: parse<string[]>(p.tags, []) as string[] })).filter(p => {
+      const startable = this.sql.all<Row>("SELECT id, name, description, department, folder, unit, tags FROM processes WHERE status = 'active' ORDER BY name").map(p => ({ ...p, tags: parse<string[]>(p.tags, []) as string[] })).filter(p => {
         const body = this.published<ProcessBody>('process', (p as Row).id as number);
         return body && (!body.starters.length || me.admin || me.roles.some(r => body.starters.map(s => s.toLowerCase()).includes(r.toLowerCase())));
       });
@@ -528,6 +528,18 @@ export class TenantDO extends DurableObject {
       const tasks = this.sql.all<Row>('SELECT t.*, pe.name AS done_by_name FROM tasks t LEFT JOIN people pe ON pe.id = t.done_by WHERE case_id = ? ORDER BY id', cs!.id)
         .map(t => ({ ...t, assignee: this.assigneeLabel(parse(t.assignee, { kind: 'starter' }), lang()), data: parse(t.data, null), overdue: t.status === 'open' && !!t.due_at && (t.due_at as string) < now() }));
       return { case: { ...cs, ref: runRef(cs!.process_code as string, cs!.seq as number), data: parse(cs!.data, {}) }, process: { steps: proc.steps.map(s => ({ id: s.id, name: s.name, type: s.type, routes: s.routes, next: s.next, outcome: s.outcome })) }, fields: this.caseFields(proc), tasks, history: this.caseHistory(cs!.id as number) };
+    });
+
+    // ---------- one search box for everything; each kind is filtered by what this person may see
+    R('GET', '/search', (c) => {
+      const me = c.me!, r = core.search(this.sql, c.url.searchParams.get('q') || '', { drafts: !!(me.admin || me.builder) });
+      const labelCache = new Map<number, Field[]>(), fieldsOf = (id: number) => { if (!labelCache.has(id)) labelCache.set(id, this.published<FormBody>('form', id)?.fields || []); return labelCache.get(id)!; };
+      return {
+        processes: r.processes,
+        registers: r.registers.filter(x => this.mayUse(me, x.id as number, 'read')),
+        runs: r.runs.filter(x => this.canSeeCase(me, x)).slice(0, 20).map(({ data: _d, ...x }) => ({ ...x, ref: runRef(x.process_code as string, x.seq as number) })),
+        items: r.items.filter(x => this.mayUse(me, x.form_id as number, 'read')).slice(0, 30).map(x => ({ id: x.id, form_id: x.form_id, register: x.register, label: recordLabel(fieldsOf(x.form_id as number), parse<Row>(x.data, {}), x.id as number) })),
+      };
     });
 
     // ---------- the menu tree: processes and classes (registers) by folder. Admins also see what is not published yet.

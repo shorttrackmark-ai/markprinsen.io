@@ -188,3 +188,24 @@ export function upgradeCore(db: Db, opts: { links?: boolean } = {}) {
     }
   });
 }
+
+// ---------------------------------------------------------------- search
+/** One search over everything a person can look for: procedures, registers, runs and register items.
+ *  Returns raw rows; the caller drops what the person may not see. */
+export function search(db: Db, q: string, opts: { drafts?: boolean } = {}) {
+  const term = q.trim().toLowerCase().slice(0, 80);
+  if (term.length < 2) return { processes: [], registers: [], runs: [], items: [] };
+  const like = '%' + term.replace(/[!%_]/g, m => '!' + m) + '%';
+  const live = opts.drafts ? "status != 'archived'" : "status = 'active'";
+  return {
+    processes: db.all<Row>(`SELECT id, name, folder, status, code FROM processes WHERE ${live} AND (lower(name) LIKE ? ESCAPE '!' OR lower(description) LIKE ? ESCAPE '!' OR lower(code) LIKE ? ESCAPE '!') ORDER BY name LIMIT 20`, like, like, like),
+    registers: db.all<Row>(`SELECT id, name, folder FROM forms WHERE kind = 'register' AND owner_process IS NULL AND status = 'active' AND (lower(name) LIKE ? ESCAPE '!' OR lower(description) LIKE ? ESCAPE '!') ORDER BY name LIMIT 20`, like, like),
+    runs: db.all<Row>(`SELECT c.id, c.title, c.status, c.outcome, c.created_at, c.starter, c.data, c.seq, c.process_id, p.code AS process_code, p.name AS process FROM cases c JOIN processes p ON p.id = c.process_id
+      WHERE lower(c.title) LIKE ? ESCAPE '!' OR lower(p.name) LIKE ? ESCAPE '!' OR lower(coalesce(nullif(p.code, ''), '#') || CASE WHEN p.code != '' THEN '-' ELSE '' END || printf('%04d', c.seq)) LIKE ? ESCAPE '!'
+      ORDER BY c.id DESC LIMIT 60`, like, like, like),
+    items: db.all<Row>(`SELECT r.id, r.form_id, r.data, f.name AS register FROM records r JOIN forms f ON f.id = r.form_id
+      WHERE f.kind = 'register' AND f.owner_process IS NULL AND f.status = 'active' AND lower(r.data) LIKE ? ESCAPE '!' ORDER BY r.id DESC LIMIT 200`, like)
+      // the data is stored as JSON: only a hit in a value counts, not in a field name
+      .filter(r => { try { return Object.values(JSON.parse(String(r.data)) as Row).some(v => v != null && typeof v !== 'object' && String(v).toLowerCase().includes(term)); } catch { return false; } }).slice(0, 60),
+  };
+}

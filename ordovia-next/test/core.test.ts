@@ -144,3 +144,20 @@ describe('run numbers', () => {
     expect(runRef('INK', 7)).toBe('INK-0007'); expect(runRef('', 7)).toBe('#0007');
   });
 });
+
+describe('search', () => {
+  it('finds procedures, runs by reference and items by value, not by field name', async () => {
+    const db = open();
+    const { search } = await import('../worker/core');
+    db.run("INSERT INTO processes(id, name, draft, updated_at, status, code) VALUES (1, 'Bestelling plaatsen', '{}', 'x', 'active', 'INK')");
+    db.run("INSERT INTO cases(process_id, version, title, data, starter, created_at, seq) VALUES (1, 1, 'Bestelling – Anna', '{}', 1, 'x', 7)");
+    db.run("INSERT INTO forms(id, name, kind, status, updated_at) VALUES (5, 'Leveranciers', 'register', 'active', 'x')");
+    db.run(`INSERT INTO records(form_id, version, data, created_at) VALUES (5, 1, '{"naam":"Veiligheid BV","land":"NL"}', 'x')`);
+    expect(search(db, 'bestel').processes).toHaveLength(1);
+    expect(search(db, 'ink-0007').runs).toHaveLength(1);
+    expect(search(db, 'veiligheid').items).toHaveLength(1);
+    expect(search(db, 'naam').items).toHaveLength(0);
+    expect(search(db, 'lever').registers).toHaveLength(1);
+    expect(search(db, '%').processes).toHaveLength(0);
+  });
+});
