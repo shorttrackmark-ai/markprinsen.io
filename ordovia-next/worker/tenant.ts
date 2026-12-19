@@ -5,7 +5,7 @@ import { Sql, HttpError, json, now, parse, hashPassword, verifyPassword, randomT
 import { MIGRATIONS } from './schema';
 import { eventHash, GENESIS, verifyChain, type AuditEvent } from '../shared/audit';
 import { finalize, formProblems, processProblems, enter, proceed, type CaseState, type Lookup } from '../shared/logic';
-import { KEY_RE, type Assignee, type Field, type FormBody, type ProcessBody, type Step, type Person } from '../shared/model';
+import { KEY_RE, isLayout, type Assignee, type Field, type FormBody, type ProcessBody, type Step, type Person } from '../shared/model';
 import type { MsIdentity } from './msauth';
 import { seedDemo } from './seed';
 import { cleanFolder, cleanTags } from '../shared/classify';
@@ -284,7 +284,7 @@ export class TenantDO extends DurableObject {
     const as = r.as || '';
     const out = (id: number | null, values: Row | null): Row => {
       const o: Row = {};
-      if (as) { o[as] = id; for (const f of form.fields) if (f.type !== 'section') o[as + '.' + f.key] = values ? values[f.key] ?? null : null; }
+      if (as) { o[as] = id; for (const f of form.fields) if (!isLayout(f)) o[as + '.' + f.key] = values ? values[f.key] ?? null : null; }
       return o;
     };
     const mapped = (): Row => { const o: Row = {}; for (const m of r.map || []) o[m.field] = expr.safe(m.value, data, null); return o; };
@@ -521,7 +521,7 @@ export class TenantDO extends DurableObject {
         const body = this.published<FormBody>('form', r.id as number);
         const links = new Set<number>();
         countFields(body?.fields, id => links.add(id));
-        return { id: r.id, name: r.name, folder: r.folder, items: r.items, fields: (body?.fields || []).filter(f => f.type !== 'section').length, refers: [...links].filter(id => id !== r.id) };
+        return { id: r.id, name: r.name, folder: r.folder, items: r.items, fields: (body?.fields || []).filter(f => !isLayout(f)).length, refers: [...links].filter(id => id !== r.id) };
       });
       const processes = procRows.map(p => {
         const body = this.published<ProcessBody>('process', p.id as number);
@@ -859,7 +859,7 @@ export class TenantDO extends DurableObject {
   caseFields(p: ProcessBody): { key: string; label: string; type: string }[] {
     const ids = [p.startForm, ...p.steps.map(s => s.formId)].filter((x): x is number => !!x);
     const out: { key: string; label: string; type: string }[] = [];
-    for (const id of [...new Set(ids)]) for (const f of this.published<FormBody>('form', id)?.fields || []) if (f.type !== 'section' && !out.some(o => o.key === f.key)) out.push({ key: f.key, label: f.label, type: f.type });
+    for (const id of [...new Set(ids)]) for (const f of this.published<FormBody>('form', id)?.fields || []) if (!isLayout(f) && !out.some(o => o.key === f.key)) out.push({ key: f.key, label: f.label, type: f.type });
     return out;
   }
   caseHistory(caseId: number) { return this.events('subject = ?', `case:${caseId}`).map(e => ({ id: e.id, at: e.at, actor_name: e.actor_name, kind: e.kind, data: e.data })); }

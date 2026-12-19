@@ -1,7 +1,7 @@
 // Ordovia Next – pure logic shared by the Worker (enforced) and the browser (instant feedback).
 import { expr } from './expr';
 import type { Cond, Clause, Field, FormBody, ProcessBody, Step, Assignee } from './model';
-import { KEY_RE } from './model';
+import { KEY_RE, isLayout } from './model';
 
 type Ctx = Record<string, unknown>;
 
@@ -61,6 +61,9 @@ function coerce(f: Field, v: unknown): { value: unknown; error?: string } {
   if (v === undefined || v === null || v === '') return { value: f.type === 'yesno' ? false : f.type === 'multi' ? [] : null };
   switch (f.type) {
     case 'number': { const n = num(v); return n == null ? { value: null, error: 'number' } : { value: n }; }
+    case 'amount': { const n = num(v); return n == null ? { value: null, error: 'number' } : { value: Math.round(n * 100) / 100 }; }
+    case 'email': { const s = String(v).trim(); return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) ? { value: s } : { value: null, error: 'email' }; }
+    case 'phone': { const s = String(v).trim(); return /^\+?[0-9 ()\-./]{6,20}$/.test(s) ? { value: s } : { value: null, error: 'phone' }; }
     case 'yesno': return { value: v === true || v === 'true' || v === 1 || v === 'yes' };
     case 'date': return /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? { value: String(v) } : { value: null, error: 'date' };
     case 'choice': return (f.options || []).includes(String(v)) ? { value: String(v) } : { value: null, error: 'option' };
@@ -75,20 +78,23 @@ export function compute(form: FormBody, input: Ctx, context: Ctx = {}) {
   const values: Ctx = { ...input };
   const ctx = () => ({ ...context, ...values });
   for (let pass = 0; pass < 3; pass++) for (const f of form.fields) if (f.type === 'calc') values[f.key] = expr.safe(f.formula || '', ctx(), null);
-  const visible: Record<string, boolean> = {};
-  for (const f of form.fields) visible[f.key] = holds(f.showWhen, ctx());
-  return { values, visible, ctx: ctx() };
+  const visible: Record<string, boolean> = {}, editable: Record<string, boolean> = {};
+  for (const f of form.fields) { visible[f.key] = holds(f.showWhen, ctx()); editable[f.key] = !f.editWhen || holds(f.editWhen, ctx()); }
+  return { values, visible, editable, ctx: ctx() };
 }
 
 /** Error codes; the UI translates them. */
 export function validate(form: FormBody, values: Ctx, visible: Record<string, boolean>, ctx: Ctx): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const f of form.fields) {
-    if (f.type === 'section' || f.type === 'calc' || !visible[f.key]) continue;
+    if (isLayout(f) || f.type === 'calc' || !visible[f.key]) continue;
     const v = values[f.key];
     if (f.required && isEmpty(v)) { errors[f.key] = 'required'; continue; }
     if (isEmpty(v)) continue;
     if (f.type === 'number') {
+      if (f.min != null && (v as number) < f.min) errors[f.key] = `min:${f.min}`;
+      else if (f.max != null && (v as number) > f.max) errors[f.key] = `max:${f.max}`;
+    } else if (f.type === 'amount') {
       if (f.min != null && (v as number) < f.min) errors[f.key] = `min:${f.min}`;
       else if (f.max != null && (v as number) > f.max) errors[f.key] = `max:${f.max}`;
     } else if (f.type === 'text' || f.type === 'textarea' || f.type === 'scan') {
@@ -105,7 +111,7 @@ export function validate(form: FormBody, values: Ctx, visible: Record<string, bo
 export function finalize(form: FormBody, input: Ctx, context: Ctx, lookup: (f: Field, id: number) => Lookup | null): Finalized {
   const raw: Ctx = {}, errors: Record<string, string> = {}, linked: Ctx = {};
   for (const f of form.fields) {
-    if (f.type === 'section' || f.type === 'calc') continue;
+    if (isLayout(f) || f.type === 'calc') continue;
     const c = coerce(f, input?.[f.key]);
     raw[f.key] = c.value;
     if (c.error) errors[f.key] = c.error;
@@ -122,7 +128,7 @@ export function finalize(form: FormBody, input: Ctx, context: Ctx, lookup: (f: F
   for (const k in v) if (!errors[k]) errors[k] = v[k];
   const data: Ctx = {};
   for (const f of form.fields) {
-    if (f.type === 'section') continue;
+    if (isLayout(f)) continue;
     data[f.key] = visible[f.key] ? values[f.key] ?? null : null;
     if (f.type === 'person' || f.type === 'record') data[f.key + '_label'] = visible[f.key] ? values[f.key + '_label'] ?? null : null;
   }
@@ -141,6 +147,7 @@ export function formProblems(form: FormBody): string[] {
     if (f.type === 'calc') { const e = expr.check(f.formula || ''); if (e) out.push(`“${f.label}”: ${e}`); }
     if (f.type === 'record' && !f.recordForm) out.push(`“${f.label}”: choose the register it links to`);
     for (const p of condProblems(f.showWhen, keys)) out.push(`“${f.label}” show when: ${p}`);
+    for (const p of condProblems(f.editWhen, keys)) out.push(`“${f.label}” editable when: ${p}`);
     for (const p of condProblems(f.rule, keys)) out.push(`“${f.label}” rule: ${p}`);
   }
   return out;
@@ -208,7 +215,7 @@ function registerProblems(s: Step, forms: { id: number; status: string; fields: 
   if (!r || !r.form) return [n + 'choose the class (register) to work with.'];
   const f = forms.find(x => x.id === r.form);
   if (!f || f.status !== 'active' || (f.kind && f.kind !== 'register')) return [n + 'the class is not published.'];
-  const keys = new Set(f.fields.filter(x => x.type !== 'section' && x.type !== 'calc').map(x => x.key));
+  const keys = new Set(f.fields.filter(x => !isLayout(x) && x.type !== 'calc').map(x => x.key));
   if (r.as && !KEY_RE.test(r.as)) out.push(n + 'the name for the item may only contain lower-case letters, digits and _');
   if (r.mode === 'find') {
     if (!r.match || (r.match !== '@id' && !keys.has(r.match))) out.push(n + 'choose the field to look up by.');

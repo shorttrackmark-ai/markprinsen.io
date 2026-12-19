@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { Plus, Trash2, UserCheck, CheckCheck, Zap, Flag, X, Database, Save, Rocket, CircleAlert, CircleCheck, ArrowLeft, Settings, Archive } from 'lucide-svelte';
-  import type { Step, StepType, Assignee } from '$shared/model';
+  import { isLayout, type Step, type StepType, type Assignee } from '$shared/model';
   import { processProblems, formProblems } from '$shared/logic';
   import { api, ApiError } from '../lib/api';
   import { toast, rev } from '../lib/state.svelte';
@@ -55,13 +55,13 @@
   const edgeRoute = $derived(edgeFrom && edge && edge.route >= 0 ? edgeFrom.routes?.[edge.route] : undefined);
   const showPanel = $derived(!!(step || edgeFrom || settings));
   const icons = { task: UserCheck, approval: CheckCheck, automation: Zap, register: Database, end: Flag } as const;
-  const regField = (id: number | null | undefined) => (forms.find(x => x.id === id)?.fields || []).filter((x: any) => x.type !== 'section' && x.type !== 'calc');
+  const regField = (id: number | null | undefined) => (forms.find(x => x.id === id)?.fields || []).filter((x: any) => !isLayout(x) && x.type !== 'calc');
 
   /** Every data name a rule can use: request form, step forms, calculations, the approval decision. */
   const dataFields = $derived.by(() => {
     if (!def) return [];
     const out: { key: string; label: string; type?: string; options?: string[]; labels?: Record<string, string> }[] = [];
-    const push = (f: any) => { if (f.type !== 'section' && !out.some(o => o.key === f.key)) out.push({ key: f.key, label: f.label, type: f.type, options: f.options }); };
+    const push = (f: any) => { if (!isLayout(f) && !out.some(o => o.key === f.key)) out.push({ key: f.key, label: f.label, type: f.type, options: f.options }); };
     const formFields = (id: number | null) => forms.find(f => f.id === id)?.fields || [];
     formFields(def.startForm).forEach(push);
     for (const s of def.steps as Step[]) { formFields(s.formId ?? null).forEach(push); (s.set || []).forEach(a => push({ key: a.key, label: a.key, type: 'calc' }));
@@ -74,7 +74,7 @@
     if (!def) return [];
     const out: { key: string; label: string; type?: string; from: string }[] = [];
     const put = (key: string, label: string, type: string | undefined, from: string) => { if (!out.some(o => o.key === key)) out.push({ key, label, type, from }); };
-    const fieldsOf = (id: number | null | undefined) => (forms.find(f => f.id === id)?.fields || []).filter((f: any) => f.type !== 'section');
+    const fieldsOf = (id: number | null | undefined) => (forms.find(f => f.id === id)?.fields || []).filter((f: any) => !isLayout(f));
     fieldsOf(def.startForm).forEach((f: any) => put(f.key, f.label, f.type, t('dp.from.start')));
     for (const s of def.steps as Step[]) {
       fieldsOf(s.formId).forEach((f: any) => put(f.key, f.label, f.type, t('dp.from.step', { n: s.name })));
@@ -149,7 +149,7 @@
   {@const f = forms.find(x => x.id === id)}
   <div class="field"><span class="label">{title}</span>
     {#if f && f.owner_process}
-      <div class="row small" style="--gap:8px"><b>{t('fm.fields', { n: (f.fields || []).filter((x: any) => x.type !== 'section').length })}</b><span class="spacer"></span>
+      <div class="row small" style="--gap:8px"><b>{t('fm.fields', { n: (f.fields || []).filter((x: any) => !isLayout(x)).length })}</b><span class="spacer"></span>
         <button class="btn sm" onclick={() => (editForm = editForm === f.id ? null : f.id)}>{editForm === f.id ? t('fm.close') : t('fm.edit')}</button>
         <button class="btn ghost sm" onclick={() => forget(setId)}>{t('fm.remove')}</button></div>
     {:else if f}
@@ -304,9 +304,12 @@
   </div>
 </div>
 
-<Dialog bind:open={() => editForm != null && !!editing, (v) => { if (!v) editForm = null; }} title={editing ? (editForm === def.startForm ? t('fm.ofStart') : t('fm.of', { n: def.steps.find((s: Step) => s.formId === editForm)?.name || '' })) : ''} wide>
-  {#if editing}<FieldsEditor bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} />{/if}
-</Dialog>
+{#if editing}
+  <div class="formlayer">
+    <header><h2 class="spacer">{editForm === def.startForm ? t('fm.ofStart') : t('fm.of', { n: def.steps.find((s: Step) => s.formId === editForm)?.name || '' })}</h2><button class="btn primary sm" onclick={() => (editForm = null)}>{t('fm.done')}</button></header>
+    <div class="fbody"><FieldsEditor bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} /></div>
+  </div>
+{/if}
 
 <Dialog bind:open={publishOpen} title={t('b.publish')}>
   <form class="stack" onsubmit={async (e) => { e.preventDefault(); await publish(); publishOpen = false; }}>
@@ -317,6 +320,9 @@
 {/if}
 
 <style>
+  .formlayer { position: fixed; inset: 0; z-index: 70; background: var(--bg); display: flex; flex-direction: column; }
+  .formlayer header { display: flex; align-items: center; gap: 12px; padding: max(10px, env(safe-area-inset-top)) 18px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .formlayer h2 { margin: 0; font-size: 1.05rem; } .fbody { flex: 1; overflow: auto; padding: 18px; }
   .full { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: flex; flex-direction: column; }
   .bar { display: flex; align-items: center; gap: 10px; padding: max(8px, env(safe-area-inset-top)) 14px 8px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
   .title-input { font: 650 1.1rem/1.2 var(--font); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 4px; padding: 4px 8px; min-width: 0; width: min(380px, 40vw); }

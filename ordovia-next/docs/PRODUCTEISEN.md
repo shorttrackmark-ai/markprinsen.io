@@ -27,7 +27,7 @@ Principes die altijd gelden: processen meten, nooit mensen. Eén keer invoeren. 
 | P2 | Het blokschema legt drie dingen vast: de **volgorde**, de **logica** (op de pijl) en **bij wie het terechtkomt** (in het blok) | ✓ |
 | P3 | Logica op de pijl: voorwaarden die je met keuzelijsten bouwt, de eerste die klopt wint, een "anders"-pijl als standaard | ✓ |
 | P4 | Bij wie: een persoon, een rol, de leidinggevende, de starter of een persoon uit een eerder veld | ✓ |
-| P5 | Klikken op een blok toont zijn instellingen; bij een formulierblok opent daar de formuliereditor | ◐ (formulier opent in een venster, nog niet in het paneel zelf) |
+| P5 | Klikken op een blok toont zijn instellingen; bij een formulierblok opent daar de formuliereditor op het hele scherm | ✓ |
 | P6 | Een procedure controleert zichzelf voor publicatie (blok zonder vervolg, ontbrekend veld, onbekende variabele) | ✓ |
 | P7 | Gepubliceerde versies zijn onveranderlijk; een lopende zaak blijft zijn eigen versie volgen | ✓ |
 | P8 | Een procedure uitvoeren: starten, taken in "mijn werk", afhandelen, doorsturen volgens de pijlen, afronden | ✓ |
@@ -56,14 +56,14 @@ Het formulier is het blok: er is geen aparte formulierbouwer. De editor lijkt op
 
 | # | Eis | Status |
 |---|---|---|
-| F1 | Je bouwt het formulier visueel met slepen: elementen toevoegen vanuit een lijst, op een plek laten vallen, verplaatsen, rijen en kolommen, een voorbeeld zien. Het voelt als Google Sites | ◐ (een lijst van velden met voorbeeld) |
+| F1 | Je bouwt het formulier visueel met slepen: elementen uit een lijst op het formulier laten vallen, verplaatsen, een voorbeeld zien. Het voelt als Google Sites | ◐ (slepen, tikken om toe te voegen, verplaatsen en bewerken in het formulier zelf werken; rijen en kolommen alleen via halve breedte) |
 | F12 | Een formulier is als sjabloon te bewaren en opnieuw te gebruiken | ○ |
 | F13 | Uit de ingevulde gegevens een document maken (Word of pdf) volgens een sjabloon, automatisch als actie in een procedure | ○ later |
-| F2 | Invoer: tekst, lange tekst, getal, bedrag, datum, tijd, keuzelijst, keuzerondjes, vinkjes, ja/nee, e-mail, telefoon, link, bestand, afbeelding, handtekening, scan | ◐ (tekst, lange tekst, getal, datum, keuze, meerkeuze, ja/nee, persoon, verwijzing, scan, berekening) |
-| F3 | Opmaak: kopjes, uitleg, scheidingslijnen, kolommen naast elkaar | ◐ (kopje, halve breedte) |
+| F2 | Invoer: tekst, lange tekst, getal, bedrag, datum, e-mail, telefoon, keuzelijst, keuzerondjes, vinkjes, ja/nee, persoon, register, scan, berekening; later bestand, afbeelding, tijd, handtekening | ◐ (bestand, afbeelding, tijd en handtekening ontbreken) |
+| F3 | Opmaak: kopjes, uitleg, kolommen naast elkaar | ◐ (kopje, uitlegblok, halve breedte; scheidingslijn ontbreekt) |
 | F4 | Zichtbaarheid: een element toont alleen als een voorwaarde klopt | ✓ |
-| F5 | Invulbaarheid: een element is alleen te bewerken als een voorwaarde klopt, anders alleen lezen of vergrendeld | ○ |
-| F6 | Verplicht, formaat- en bereikcontrole met een eigen foutmelding, zodat de ontvanger het goed krijgt | ✓ |
+| F5 | Invulbaarheid: een element is alleen te bewerken als een voorwaarde klopt, anders alleen lezen | ◐ (in het formulier werkt het; de server dwingt het nog niet af) |
+| F6 | Verplicht, formaat- en bereikcontrole met een eigen foutmelding, zodat de ontvanger het goed krijgt | ✓ (nu ook e-mail, telefoon, bedrag) |
 | F7 | De uitkomsten van de procedure zijn variabelen in het formulier: je toont ze als tekst of gebruikt ze in een voorwaarde en in een berekening | ◐ (berekening ✓, tonen in de tekst ○) |
 | F8 | Gegevens uit het register inladen: een item tonen, een keuzelijst uit een register, een lijst met items | ◐ (keuze uit register ✓, item tonen en lijst ○) |
 | F9 | Bestanden uit de bestandsmap inladen of tonen (een handleiding, een foto) | ○ |

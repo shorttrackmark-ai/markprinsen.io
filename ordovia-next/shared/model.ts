@@ -32,7 +32,7 @@ export interface Clause { field: string; op: Op; value?: string | number | boole
 export interface Cond { clauses: Clause[]; any?: boolean; formula?: string }
 
 // ---------------------------------------------------------------- forms
-export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'choice' | 'multi' | 'yesno' | 'person' | 'record' | 'calc' | 'section' | 'scan';
+export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'choice' | 'multi' | 'yesno' | 'person' | 'record' | 'calc' | 'section' | 'scan' | 'email' | 'phone' | 'amount' | 'info';
 export interface Field {
   key: string;
   label: string;
@@ -44,12 +44,16 @@ export interface Field {
   max?: number | null;
   formula?: string;            // calc
   showWhen?: Cond | null;      // visibility rule
+  editWhen?: Cond | null;      // editable only while this holds; otherwise shown read-only
+  text?: string;               // info: the explanation text
   rule?: Cond | null;          // validation rule; message below
   ruleMessage?: string;
   role?: string | null;        // person: only people with this role
   recordForm?: number | null;  // record: link to a register form
   half?: boolean;              // half width
 }
+/** Elements that show something but hold no value. */
+export const isLayout = (f: { type: string }) => f.type === 'section' || f.type === 'info';
 export interface FormBody { kind: 'step' | 'register'; fields: Field[] }
 export type Form = Definition & FormBody;
 

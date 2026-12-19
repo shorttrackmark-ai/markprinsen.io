@@ -17,7 +17,7 @@
   const load = () => api.get(`/registers/${params.id}`).then(r => (reg = r));
   load(); api.get(`/forms/${params.id}/options`).then(o => (options = o));
 
-  const cols = $derived((reg?.fields || []).filter((f: any) => !['section', 'textarea'].includes(f.type)).slice(0, 5));
+  const cols = $derived((reg?.fields || []).filter((f: any) => !['section', 'info', 'textarea'].includes(f.type)).slice(0, 5));
   const shown = $derived((reg?.records || []).filter((r: any) => !q || JSON.stringify(r.data).toLowerCase().includes(q.toLowerCase())));
   const cell = (f: any, d: any) => fmtValue(f.type === 'person' || f.type === 'record' ? d[f.key + '_label'] : d[f.key]);
 
