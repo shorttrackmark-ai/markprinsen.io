@@ -39,6 +39,6 @@
 <style>
   .meta { display: flex; flex-direction: column; gap: 14px; }
   .sect { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 2px 4px 2px 10px; font: 560 12.5px var(--font); } .chip.on { background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent); } .chip button { border: 0; background: none; cursor: pointer; color: inherit; font-size: 15px; line-height: 1; padding: 0 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 3px; padding: 2px 4px 2px 10px; font: 560 12.5px var(--font); } .chip.on { background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent); } .chip button { border: 0; background: none; cursor: pointer; color: inherit; font-size: 15px; line-height: 1; padding: 0 4px; }
   .versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 </style>

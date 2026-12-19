@@ -44,3 +44,13 @@ describe('editable when', () => {
     expect(formProblems(bad).join(' ')).toMatch(/editable when/);
   });
 });
+
+describe('conditions with groups', () => {
+  const c = { any: false, clauses: [{ field: 'a', op: 'eq', value: 1 }, { any: true, clauses: [{ field: 'b', op: 'eq', value: 2 }, { field: 'c', op: 'eq', value: 3 }] }] } as never;
+  it('A and (B or C)', async () => {
+    const { holds, condProblems } = await import('../shared/logic');
+    expect(holds(c, { a: 1, b: 2 })).toBe(true); expect(holds(c, { a: 1, c: 3 })).toBe(true);
+    expect(holds(c, { a: 1 })).toBe(false); expect(holds(c, { a: 0, b: 2 })).toBe(false);
+    expect(condProblems(c, new Set(['a', 'b']))).toHaveLength(1);
+  });
+});

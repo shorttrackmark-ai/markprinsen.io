@@ -85,9 +85,9 @@
 <style>
   .center { text-align: center; padding: 24px; }
   .ic { color: var(--muted); display: inline-flex; }
-  .tag { font-size: 11.5px; font-weight: 600; color: var(--accent-strong); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; }
+  .tag { font-size: 11.5px; font-weight: 600; color: var(--accent-strong); background: var(--accent-soft); border-radius: 3px; padding: 1px 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: 3px 11px; font: 540 12.5px var(--font); cursor: pointer; min-height: 30px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); border-radius: 3px; padding: 3px 11px; font: 540 12.5px var(--font); cursor: pointer; min-height: 30px; }
   .chip b { font-weight: 600; color: var(--muted); font-size: 11.5px; } .chip:hover { border-color: var(--accent); }
   .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); } .chip.on b { color: var(--accent-ink); }
   @media (max-width: 700px) { :global(.hide-s) { display: none; } }

@@ -1,7 +1,7 @@
 // Ordovia Next – pure logic shared by the Worker (enforced) and the browser (instant feedback).
 import { expr } from './expr';
 import type { Cond, Clause, Field, FormBody, ProcessBody, Step, Assignee } from './model';
-import { KEY_RE, isLayout, isFile, type FileRef } from './model';
+import { KEY_RE, isLayout, isFile, isGroup, type FileRef } from './model';
 
 type Ctx = Record<string, unknown>;
 
@@ -44,13 +44,14 @@ export function holds(cond: Cond | null | undefined, ctx: Ctx): boolean {
   if (cond.formula && cond.formula.trim()) return expr.truthy(expr.safe(cond.formula, ctx, false as never));
   const cs = cond.clauses || [];
   if (!cs.length) return true;
-  return cond.any ? cs.some(c => clause(c, ctx)) : cs.every(c => clause(c, ctx));
+  const one = (c: Clause | Cond): boolean => (isGroup(c) ? holds(c, ctx) : clause(c, ctx));
+  return cond.any ? cs.some(one) : cs.every(one);
 }
 
 export function condProblems(cond: Cond | null | undefined, known: Set<string>): string[] {
   if (!cond) return [];
   if (cond.formula) { const e = expr.check(cond.formula); return e ? [`formula: ${e}`] : []; }
-  return (cond.clauses || []).filter(c => c.field && !known.has(c.field.split('.')[0])).map(c => `“${c.field}” does not exist (any more)`);
+  return (cond.clauses || []).flatMap(c => isGroup(c) ? condProblems(c, known) : c.field && !known.has(c.field.split('.')[0]) ? [`“${c.field}” does not exist (any more)`] : []);
 }
 
 // ---------------------------------------------------------------- forms

@@ -26,7 +26,7 @@
 {/if}
 
 <style>
-  .u { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: 12.5px; text-decoration: none !important; }
+  .u { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 3px; background: var(--surface-2); color: var(--ink-2); font-size: 12.5px; text-decoration: none !important; }
   .u:hover { border-color: var(--accent); }
   .u b { color: var(--ink); font-weight: 640; }
 </style>

@@ -40,7 +40,7 @@
   /** A new process is only a local draft: nothing is stored until the first save, which asks for name and place. */
   const isNew = $derived(!params.id || params.id === 'new');
   const blank = () => ({ name: '', status: 'draft', version: 0, tags: [], purpose: '', scope: '', startForm: null, starters: [], unit: Number(route.query.get('unit')) || null,
-    steps: [{ id: 's1', type: 'task', name: t('b.step.first'), assignee: { kind: 'starter' }, next: 'end' }, { id: 'end', type: 'end', name: t('b.step.done'), outcome: t('b.step.done') }] });
+    steps: [{ id: 's1', type: 'task', name: t('b.step.first'), assignee: { kind: 'starter' }, next: '', x: 40, y: 110 }] });
   const load = async () => {
     const [fs, d] = await Promise.all([api.get('/admin/forms'), isNew ? Promise.resolve(blank()) : api.get(`/admin/processes/${params.id}`)]);
     forms = fs; def = d; def.steps ||= []; def.starters ||= []; normalize(def); sel = null; edge = null; await tick(); saved = snapshot(); hist.reset();
@@ -99,15 +99,30 @@
   const nameOf = (id: string | null | undefined) => def.steps.find((x: Step) => x.id === id)?.name || '—';
 
   const newId = () => 's' + Math.random().toString(36).slice(2, 7);
-  function addStep(type: StepType) {
+  function addStep(type: StepType, at?: { x: number; y: number }) {
     const s: Step = { id: newId(), type, name: t('b.step.' + type), ...(type === 'end' ? { outcome: t('b.step.end') } : { next: '' }),
       ...(type === 'register' ? { register: { form: registers[0]?.id ?? null, mode: 'find', match: '', value: '', as: 'item', map: [] } } : {}), ...(type === 'task' || type === 'approval' ? { assignee: { kind: 'starter' } as Assignee } : {}) };
-    const from = step, steps = def.steps as Step[];
+    const from = at ? undefined : step, steps = def.steps as Step[];
     let x = from?.x ?? 40, y = from ? (from.y ?? 0) + ROW : steps.length ? Math.max(...steps.map(z => z.y ?? 0)) + ROW : 110;
-    while (steps.some(z => Math.abs((z.x ?? 0) - x) < W && Math.abs((z.y ?? 0) - y) < 80)) x += W + 40;
+    if (at) { x = at.x; y = at.y; } else while (steps.some(z => Math.abs((z.x ?? 0) - x) < W && Math.abs((z.y ?? 0) - y) < 80)) x += W + 40;
     s.x = x; s.y = y;
     if (from && from.type !== 'end' && !from.next && !(from.routes || []).length) from.next = s.id;
     steps.push(s); sel = s.id; edge = null; settings = false;
+  }
+  let canvas = $state<{ at: (x: number, y: number) => { x: number; y: number } | null }>();
+  let ghost = $state<{ type: StepType; x: number; y: number; over: boolean } | null>(null);
+  /** A block is dragged from the left column onto the canvas; a plain click still adds it below the selected block. */
+  function palDown(e: PointerEvent, type: StepType) {
+    if (e.button > 0) return;
+    const sx = e.clientX, sy = e.clientY; let moved = false;
+    const mv = (m: PointerEvent) => { if (!moved && Math.hypot(m.clientX - sx, m.clientY - sy) < 6) return; moved = true; ghost = { type, x: m.clientX, y: m.clientY, over: !!canvas?.at(m.clientX, m.clientY) }; };
+    const up = (u: PointerEvent) => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel);
+      const spot = moved ? canvas?.at(u.clientX, u.clientY) : null; ghost = null;
+      if (!moved) addStep(type); else if (spot) addStep(type, spot);
+    };
+    const cancel = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel); ghost = null; };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', cancel);
   }
   function remove() {
     const id = sel; if (!id) return;
@@ -221,15 +236,19 @@
   </header>
 
   <div class="work">
+    <div class="rail" role="toolbar" aria-label={t('cv.add')}>
+      <span class="eyebrow hide-s">{t('cv.blocks')}</span>
+      {#each ['task', 'approval', 'automation', 'register', 'end'] as ty}
+        {@const Icon = icons[ty as StepType]}
+        <button class="tile {ty}" onpointerdown={(e) => palDown(e, ty as StepType)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addStep(ty as StepType); } }} title={t('cv.dragHint')}>
+          <span class="ti"><Icon size={18} /></span><span class="tt"><b>{t('b.step.' + ty)}</b><small class="hide-s">{t('cv.desc.' + ty)}</small></span></button>
+      {/each}
+      <p class="small muted hide-s" style="margin:6px 2px 0">{t('cv.dragHint')}</p>
+    </div>
     <div class="stage">
-      <div class="palette" role="toolbar" aria-label={t('cv.add')}>
-        {#each ['task', 'approval', 'automation', 'register', 'end'] as ty}
-          {@const Icon = icons[ty as StepType]}
-          <button class="btn sm" onclick={() => addStep(ty as StepType)} title={t('cv.add')}><Plus size={13} /><Icon size={14} /><span class="hide-s">{t('b.step.' + ty)}</span></button>
-        {/each}
-      </div>
       {#if def.steps.length < 2}<p class="hint small muted">{t('cv.hint')}</p>{/if}
-      <ProcessCanvas bind:steps={def.steps} {sel} {edge} onselect={(id) => { sel = id; if (id) settings = false; }} onedge={(e) => { edge = e; if (e) settings = false; }} fieldLabel={label} />
+      {#if ghost}{@const G = icons[ghost.type]}<div class="ghost {ghost.type}" class:ok={ghost.over} style="left:{ghost.x}px;top:{ghost.y}px"><G size={16} /> {t('b.step.' + ghost.type)}</div>{/if}
+      <ProcessCanvas bind:this={canvas} bind:steps={def.steps} {sel} {edge} onselect={(id) => { sel = id; if (id) settings = false; }} onedge={(e) => { edge = e; if (e) settings = false; }} fieldLabel={label} />
     </div>
 
     <aside class="panel" class:open={showPanel}>
@@ -382,6 +401,12 @@
   .pop ul, .problems { margin: 0; padding-left: 18px; color: var(--warn); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
   .work { flex: 1; min-height: 0; display: flex; }
   .stage { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .rail { width: 200px; flex: none; background: var(--surface); border-right: 1px solid var(--line); padding: 12px 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .tile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 9px 10px; background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 6px; cursor: grab; touch-action: none; user-select: none; font: inherit; color: var(--ink); }
+  .tile:hover { border-color: var(--accent); } .tile.task { border-left-color: var(--accent); } .tile.approval { border-left-color: var(--warn); } .tile.automation { border-left-color: var(--info); } .tile.register { border-left-color: var(--ok); } .tile.end { border-left-color: var(--ink); }
+  .ti { color: var(--ink-2); display: grid; flex: none; } .tt { display: flex; flex-direction: column; min-width: 0; } .tt b { font-weight: 620; font-size: 13.5px; } .tt small { color: var(--muted); font-size: 11.5px; line-height: 1.3; }
+  .ghost { position: fixed; z-index: 90; transform: translate(-50%, -50%); pointer-events: none; padding: 8px 14px; background: var(--surface); border: 2px dashed var(--muted); border-radius: 6px; font-weight: 600; font-size: 13px; display: flex; gap: 8px; align-items: center; opacity: .92; }
+  .ghost.ok { border-color: var(--accent); }
   .palette { position: absolute; z-index: 4; top: 12px; left: 12px; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-lg); max-width: calc(100% - 24px); }
   .hint { position: absolute; z-index: 3; top: 64px; left: 14px; max-width: 360px; margin: 0; }
   .panel { width: 380px; flex: none; background: var(--surface); border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
@@ -393,6 +418,9 @@
   .setrow { display: grid; grid-template-columns: 1fr auto 1.4fr auto; gap: 6px; align-items: center; }
   .dp td { padding: 4px 6px; font-size: 12.5px; }
   @media (max-width: 760px) {
+    .work { flex-direction: column; }
+    .rail { width: auto; flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
+    .tile { flex: none; padding: 7px 10px; }
     .title-input { width: auto; flex: 1; }
     .panel { position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 62%; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / .18); z-index: 20; transform: translateY(105%); transition: transform .18s ease; }
     .panel.open { transform: none; }

@@ -29,7 +29,9 @@ export interface Definition {
 export type Op = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'filled' | 'empty' | 'contains';
 export interface Clause { field: string; op: Op; value?: string | number | boolean | null }
 /** All clauses must hold ("and"); `any: true` means at least one ("or"). `formula` is the expert escape hatch. */
-export interface Cond { clauses: Clause[]; any?: boolean; formula?: string }
+export interface Cond { clauses: (Clause | Cond)[]; any?: boolean; formula?: string }
+/** An item of a condition is either one clause or a group of its own, so (A and B) or C can be written. */
+export const isGroup = (x: Clause | Cond): x is Cond => Array.isArray((x as Cond).clauses);
 
 // ---------------------------------------------------------------- forms
 export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'choice' | 'multi' | 'yesno' | 'person' | 'record' | 'calc' | 'section' | 'scan' | 'email' | 'phone' | 'amount' | 'info'

@@ -67,7 +67,7 @@
 </div>
 
 <style>
-  .tg { font-size: 11.5px; font-weight: 600; color: var(--accent-strong); background: var(--accent-soft); border-radius: 999px; padding: 1px 8px; }
+  .tg { font-size: 11.5px; font-weight: 600; color: var(--accent-strong); background: var(--accent-soft); border-radius: 3px; padding: 1px 8px; }
   .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 18px 24px; padding: 20px; }
   .facts p { margin-top: 4px; font-weight: 520; }
   .late { color: var(--danger); }

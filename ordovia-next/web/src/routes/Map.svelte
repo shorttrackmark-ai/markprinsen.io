@@ -190,7 +190,7 @@
   .meta { font-size: 12px; color: var(--muted); }
   .links { display: flex; flex-wrap: wrap; gap: 5px; }
   .links.none { display: none; }
-  .link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); text-decoration: none !important; }
+  .link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 3px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); text-decoration: none !important; }
   a.link:hover { border-color: var(--accent); }
   .link b { font-weight: 640; color: var(--ink); }
   .stats { display: flex; gap: 12px; flex-wrap: wrap; }

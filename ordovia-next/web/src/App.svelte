@@ -46,7 +46,7 @@
   let theme = $state<'light' | 'dark' | ''>((() => { try { return (localStorage.getItem('ordovia.theme') as 'light' | 'dark') || ''; } catch { return ''; } })());
   $effect(() => { if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme; });
   const toggleTheme = () => {
-    const dark = theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    const dark = theme === 'dark';
     theme = dark ? 'light' : 'dark';
     try { localStorage.setItem('ordovia.theme', theme); } catch { /* ignore */ }
   };
@@ -115,9 +115,9 @@
 
 <style>
   .boot { height: 100vh; display: grid; place-items: center; }
-  .logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font-weight: 760; font-size: 15px; flex: none; }
+  .logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 3px; background: #fff; color: var(--navy) !important; color: var(--accent-ink); font-weight: 760; font-size: 15px; flex: none; }
   .shell { display: grid; grid-template-columns: var(--side) 1fr; min-height: 100vh; }
-  .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px; padding: 16px 12px; border-right: 1px solid var(--line); background: var(--surface); overflow-y: auto; }
+  .side { --ink: var(--navy-ink); --ink-2: #d3dcea; --muted: var(--navy-muted); --faint: #7f93b1; --line: #2a4472; --surface-2: var(--navy-2); --accent-soft: #2a4a7d; --accent-strong: #ffffff; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px; padding: 16px 12px; border-right: 0; background: var(--navy); color: var(--navy-ink); overflow-y: auto; }
   .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; }
   .company { font-weight: 680; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .brand .close { display: none; margin-left: auto; }
@@ -125,16 +125,16 @@
   .group { padding: 18px 10px 6px; } .group.first { padding-top: 4px; }
   .nav { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 4px; color: var(--ink-2); font-weight: 540; text-decoration: none !important; }
   .nav:hover { background: var(--surface-2); color: var(--ink); }
-  .nav.on { background: var(--accent-soft); color: var(--accent-strong); }
+  .nav.on { background: var(--navy-2); color: #fff; box-shadow: inset 3px 0 0 #7fb0ee; }
   .nav span { flex: 1; }
-  .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; display: grid; place-items: center; }
+  .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 3px; background: #fff; color: var(--navy); font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
   .me { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
   .who { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 4px; color: var(--muted); text-decoration: none !important; }
   .who:hover, .who.on { background: var(--surface-2); }
   .who-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .who-text b { color: var(--ink); font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-text small { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-size: 12px; font-weight: 680; flex: none; }
+  .avatar { width: 32px; height: 32px; border-radius: 3px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-size: 12px; font-weight: 680; flex: none; }
   .tools { justify-content: space-between; padding: 0 4px; }
   :global(.moon) { display: none; }
   :global(:root[data-theme='dark'] .sun) { display: none; } :global(:root[data-theme='dark'] .moon) { display: inline; }

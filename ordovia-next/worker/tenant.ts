@@ -547,7 +547,7 @@ export class TenantDO extends DurableObject {
       const fieldUse: Record<string, number> = {}, stepUse: Record<string, number> = {}, routeCount = { n: 0 };
       const opts: Record<string, number> = {}, ops: Record<string, number> = {}, assign: Record<string, number> = {};
       const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] || 0) + 1; };
-      const countCond = (c: any, where: string) => { if (!c) return; bump(opts, where); for (const cl of c.clauses || []) bump(ops, cl.op); if (c.formula) bump(ops, 'formula'); if (c.any) bump(ops, 'any'); };
+      const countCond = (c: any, where: string) => { if (!c) return; bump(opts, where); for (const cl of c.clauses || []) { if (cl.clauses) countCond(cl, where); else bump(ops, cl.op); } if (c.formula) bump(ops, 'formula'); if (c.any) bump(ops, 'any'); };
       const countFields = (fields: Field[] | undefined, into: (id: number) => void) => {
         for (const f of fields || []) {
           fieldUse[f.type] = (fieldUse[f.type] || 0) + 1;
@@ -695,7 +695,7 @@ export class TenantDO extends DurableObject {
         const owner = def === 'form' && Number(b.owner_process) ? this.sql.one<Row>('SELECT id, unit FROM processes WHERE id = ?', Number(b.owner_process)) : null;
         const unit = owner ? (owner.unit as number | null) : Number(b.unit) || null;
         if (!core.canBuild(this.sql, c.me!, unit)) throw new HttpError(403, 'not_allowed');
-        const draft = def === 'form' ? { fields: [] } : { purpose: '', scope: '', startForm: null, starters: [], steps: [{ id: 's1', type: 'task', name: lang() === 'nl' ? 'Eerste stap' : 'First step', assignee: { kind: 'starter' } }, { id: 'end', type: 'end', name: lang() === 'nl' ? 'Afgerond' : 'Done', outcome: lang() === 'nl' ? 'Afgerond' : 'Done' }] };
+        const draft = def === 'form' ? { fields: [] } : { purpose: '', scope: '', startForm: null, starters: [], steps: [{ id: 's1', type: 'task', name: lang() === 'nl' ? 'Eerste stap' : 'First step', assignee: { kind: 'starter' }, next: '', x: 40, y: 110 }] };
         return this.sql.tx(() => {
           const id = this.sql.insert(`INSERT INTO ${table}(name, owner, ${def === 'form' ? 'kind, ' : ''}draft, updated_at) VALUES (?,?,${def === 'form' ? '?,' : ''}?,?)`, name, c.me!.id, ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now());
           if (def === 'form' && Number(b.owner_process) && this.sql.value('SELECT id FROM processes WHERE id = ?', Number(b.owner_process))) {
