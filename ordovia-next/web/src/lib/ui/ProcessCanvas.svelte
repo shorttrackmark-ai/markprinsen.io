@@ -74,6 +74,8 @@
   }
   const isEdge = (e: { from: Step; route: number }) => edge && edge.from === e.from.id && edge.route === e.route;
   const head = $derived(steps[0]);
+  // keep the chosen block in view (also in the small diagram above a form)
+  $effect(() => { const id = sel; if (!id || !surface) return; queueMicrotask(() => surface?.querySelector<HTMLElement>(`[data-step="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })); });
 </script>
 
 <div class="canvas" role="presentation" onclick={() => { onselect(null); onedge(null); }}>

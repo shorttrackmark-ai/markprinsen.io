@@ -14,12 +14,15 @@
   import RichEditor from './RichEditor.svelte';
   import ContentBlock from './ContentBlock.svelte';
 
-  let { fields = $bindable(), dir, registers, versioned = false, extra = [] }: {
+  import type { Snippet } from 'svelte';
+  let { fields = $bindable(), dir, registers, versioned = false, extra = [], head, idle, idleLabel = '', fill = false }: {
     fields: Field[]; dir: { roles: string[] }; registers: { id: number; name: string }[]; versioned?: boolean;
+    /** inside the process editor: the diagram above the form, the step settings in the right column, and the whole screen used */
+    head?: Snippet; idle?: Snippet; idleLabel?: string; fill?: boolean;
     /** fields from elsewhere in the process, available to rules and formulas */
     extra?: { key: string; label: string; type?: string; options?: string[] }[];
   } = $props();
-  let sel = $state<number>(fields.length ? 0 : -1), previewKey = $state(0), keyTouched = $state(false), tryOpen = $state(false), clip = $state<Field | null>(null);
+  let sel = $state<number>(idle || !fields.length ? -1 : 0), previewKey = $state(0), keyTouched = $state(false), tryOpen = $state(false), clip = $state<Field | null>(null);
 
   type Tile = { id: string; type: FieldType; icon: any; label?: string; preset?: Partial<Field> };
   const groups: { title: string; tiles: Tile[] }[] = [
@@ -87,7 +90,7 @@
     if (!palEl || !listEl) return;
     const pal = Sortable.create(palEl, { group: { name: 'form', pull: 'clone', put: false }, sort: false, animation: 150, draggable: '.tile', fallbackOnBody: true });
     const list = Sortable.create(listEl, {
-      group: 'form', animation: 150, draggable: '.el', handle: '.grip', ghostClass: 'ghost', delay: 120, delayOnTouchOnly: true, fallbackOnBody: true,
+      group: 'form', animation: 150, draggable: '.el', handle: '.grip', ghostClass: 'sort-ghost', delay: 120, delayOnTouchOnly: true, fallbackOnBody: true,
       // Svelte owns the DOM: put it back the way it was, then change the data and let Svelte draw it
       onAdd(evt) { const tile = groups.flatMap(g => g.tiles).find(x => x.id === (evt.item as HTMLElement).dataset.tile)!; evt.item.remove(); addAt(tile, evt.newIndex ?? fields.length); },
       onUpdate(evt) { const { oldIndex, newIndex } = evt; evt.item.remove(); evt.from.insertBefore(evt.item, evt.from.children[oldIndex!] ?? null); reorder(oldIndex!, newIndex!); },
@@ -148,7 +151,7 @@
   {/if}
 {/snippet}
 
-<div class="fb">
+<div class="fb" class:fill>
   <aside class="pal" aria-label={t('b.addField')}>
     <span class="eyebrow">{t('b.addField')}</span>
     <div bind:this={palEl} class="tiles">
@@ -160,6 +163,8 @@
     <p class="keys">{t('fb.keys')}</p>
   </aside>
 
+  <div class="mid">
+  {#if head}{@render head()}{/if}
   <section class="stage" aria-label={t('b.fields')}>
     <div class="tools"><button class="icon-btn" onclick={() => hist.undo()} disabled={!hist.can.undo} aria-label={t('fb.undo')} title="{t('fb.undo')} (Ctrl+Z)"><Undo2 size={16} /></button><button class="icon-btn" onclick={() => hist.redo()} disabled={!hist.can.redo} aria-label={t('fb.redo')} title="{t('fb.redo')} (Ctrl+Y)"><Redo2 size={16} /></button></div>
     <div bind:this={listEl} class="list">
@@ -174,8 +179,11 @@
     </div>
     {#if !fields.length}<div class="drop">{t('fb.drop')}</div>{/if}
   </section>
+  {@render tryIt()}
+  </div>
 
   <aside class="props">
+    {#if idle}<div class="seg ptabs"><button class:on={!field} onclick={() => (sel = -1)}>{idleLabel}</button><button class:on={!!field} disabled={!fields.length} onclick={() => { if (sel < 0) sel = 0; }}>{t('fb.fieldTab')}</button></div>{/if}
     {#if field}
       {@const Icon = iconOf(field)}
       <div class="row"><h3 class="spacer"><Icon size={16} /> {nameOf(field)}</h3>
@@ -269,12 +277,15 @@
         <details><summary>{t('b.field.advanced')}</summary>
           <label class="field"><span class="label">{t('b.field.key')}</span><input class="input mono" value={field.key} oninput={(e) => { keyTouched = true; field!.key = e.currentTarget.value; }} /></label></details>
       {/if}
+    {:else if idle}
+      {@render idle()}
     {:else}
       <div class="empty">{t('fb.pick')}</div>
     {/if}
   </aside>
 </div>
 
+{#snippet tryIt()}
 <div class="try">
   <button class="btn ghost sm" onclick={() => { tryOpen = !tryOpen; previewKey++; }}>{tryOpen ? t('fb.tryClose') : t('fb.try')}</button>
   {#if tryOpen}
@@ -283,6 +294,7 @@
     {/key}
   {/if}
 </div>
+{/snippet}
 
 <style>
   .fb { display: grid; grid-template-columns: 190px minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
@@ -299,7 +311,7 @@
   .el { grid-column: span 2; position: relative; display: flex; gap: 8px; align-items: flex-start; padding: 12px 12px 12px 6px; background: var(--surface); border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
   .el.half { grid-column: span 1; }
   .el:hover { border-color: var(--line-strong); } .el.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-  .el.ghost, :global(.ghost) { opacity: .45; }
+  :global(.sort-ghost) { opacity: .45; }
   .grip { color: var(--faint, var(--muted)); cursor: grab; padding: 2px 0; touch-action: none; flex: none; }
   .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
   .body.live { pointer-events: auto; }
@@ -314,6 +326,11 @@
   details summary { cursor: pointer; font-weight: 580; font-size: 13.5px; padding: 4px 0; }
   details[open] summary { margin-bottom: 8px; }
   .empty { color: var(--muted); padding: 16px 0; }
-  .try { margin-top: 18px; display: flex; flex-direction: column; gap: 12px; }
-  @media (max-width: 1000px) { .fb { grid-template-columns: 1fr; } .pal, .props { position: static; max-height: none; } .tiles { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); } }
+  .mid { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+  .ptabs { align-self: stretch; } .ptabs button { flex: 1; }
+  .fb.fill { height: 100%; padding: 14px 16px 0; grid-template-rows: minmax(0, 1fr); }
+  .fill .mid > * { flex: none; }
+  .fill .pal, .fill .props, .fill .mid { position: static; max-height: none; height: 100%; overflow-y: auto; padding-bottom: 24px; }
+  .try { margin-top: 4px; display: flex; flex-direction: column; gap: 12px; }
+  @media (max-width: 1000px) { .fb { grid-template-columns: 1fr; } .fb.fill { height: auto; } .fill .mid { order: 1; } .fill .props { order: 2; } .fill .pal { order: 3; } .fill .pal, .fill .props, .fill .mid { height: auto; overflow: visible; } .pal, .props { position: static; max-height: none; } .tiles { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); } }
 </style>

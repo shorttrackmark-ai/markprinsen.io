@@ -144,6 +144,14 @@
     step!.assignee = kind === 'role' ? { kind, role: dir.roles[0] || '' } : kind === 'person' ? { kind, personId: dir.people[0]?.id } : kind === 'field' ? { kind, field: personFields[0]?.key || '' } : ({ kind } as Assignee);
   }
   const toggleStarter = (r: string, on: boolean) => { def.starters = on ? [...def.starters, r] : def.starters.filter((x: string) => x !== r); };
+  /** Clicking a block: a task with its own form opens straight into that form, with the diagram kept above it. */
+  function pick(id: string | null) {
+    sel = id; if (id) settings = false;
+    const s = def.steps.find((x: Step) => x.id === id), f = s?.formId ? forms.find(x => x.id === s.formId && x.owner_process) : null;
+    // switch after the click has finished, so it does not land on whatever appears under the pointer
+    const next = f ? f.id : null;
+    if (next !== editForm) setTimeout(() => { editForm = next; }, 30);
+  }
   const closePanel = () => { sel = null; edge = null; settings = false; };
 
   async function makeForm(setId: (id: number | null) => void, name: string, copyFrom?: number) {
@@ -199,60 +207,7 @@
   async function archive() { await api.post(`/admin/processes/${params.id}/archive`); rev.n++; await load(); }
 </script>
 
-{#snippet formBox(id: number | null, setId: (id: number | null) => void, title: string, name: string)}
-  {@const f = forms.find(x => x.id === id)}
-  <div class="field"><span class="label">{title}</span>
-    {#if f && f.owner_process}
-      <div class="row small" style="--gap:8px"><b>{t('fm.fields', { n: (f.fields || []).filter((x: any) => !isLayout(x)).length })}</b><span class="spacer"></span>
-        <button class="btn sm" onclick={() => (editForm = editForm === f.id ? null : f.id)}>{editForm === f.id ? t('fm.close') : t('fm.edit')}</button>
-        <button class="btn ghost sm" onclick={() => forget(setId)}>{t('fm.remove')}</button></div>
-    {:else if f}
-      <div class="row small" style="--gap:8px"><span>{f.name}</span><span class="muted">· {t('fm.shared')}</span><span class="spacer"></span>
-        <button class="btn sm" onclick={() => makeForm(setId, name, f.id)}>{t('fm.copy')}</button><button class="btn ghost sm" onclick={() => forget(setId)}>{t('fm.remove')}</button></div>
-    {:else}
-      <div class="row small" style="--gap:8px"><button class="btn sm" onclick={() => makeForm(setId, name)}><Plus size={13} />{t('fm.make')}</button>
-        {#if stepForms.length}<select class="input slim" onchange={(e) => { const v = Number(e.currentTarget.value); if (v) setId(v); }}><option value="">{t('fm.existing')}</option>{#each stepForms as x}<option value={x.id}>{x.name}</option>{/each}</select>{/if}</div>
-    {/if}
-  </div>
-{/snippet}
-
-<svelte:window onkeydown={keys} />
-
-{#if !def}<div class="full"><div class="skeleton" style="height:320px;margin:24px"></div></div>
-{:else}
-<div class="full">
-  <header class="bar">
-    <a class="icon-btn" href="#/handbook" aria-label={t('cv.back')} title={t('br.title')}><ArrowLeft size={18} /></a>
-    <input class="title-input" bind:value={def.name} placeholder={t('cv.newName')} aria-label={t('b.name')} />
-    <span class="hide-s"><span class="meta"><KindBadge kind="class" /><Status kind="def" status={def.status} /><span class="muted tnum">v{def.version}</span>{#if dirty || (def.dirty && def.version)}<span class="badge warn">{t('b.changed')}</span>{/if}</span></span>
-    <span class="spacer"></span>
-    <div class="probwrap">
-      <button class="btn ghost sm" class:warnb={problems.length} onclick={() => (probOpen = !probOpen)}>{#if problems.length}<CircleAlert size={15} />{problems.length}<span class="hide-s"> {t('cv.problems')}</span>{:else}<CircleCheck size={15} /><span class="hide-s"> {t('b.ready')}</span>{/if}</button>
-      {#if probOpen && problems.length}<div class="pop"><ul>{#each problems as p}<li>{p}</li>{/each}</ul></div>{/if}
-    </div>
-    <button class="icon-btn" onclick={() => { sel = null; edge = null; settings = !settings; }} aria-label={t('cv.settings')} title={t('cv.settings')}><Settings size={18} /></button>
-    <button class="btn sm" onclick={save} disabled={saving}><Save size={15} /><span class="hide-s">{t('b.save')}</span></button>
-    <button class="btn primary sm" onclick={() => { note = ''; publishOpen = true; }} disabled={saving || isNew || problems.length > 0} title={isNew ? t('cv.saveFirst') : ''}><Rocket size={15} /><span class="hide-s">{t('b.publish')}</span></button>
-  </header>
-
-  <div class="work">
-    <div class="rail" role="toolbar" aria-label={t('cv.add')}>
-      <span class="eyebrow hide-s">{t('cv.blocks')}</span>
-      {#each ['task', 'approval', 'automation', 'register', 'end'] as ty}
-        {@const Icon = icons[ty as StepType]}
-        <button class="tile {ty}" onpointerdown={(e) => palDown(e, ty as StepType)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addStep(ty as StepType); } }} title={t('cv.dragHint')}>
-          <span class="ti"><Icon size={18} /></span><span class="tt"><b>{t('b.step.' + ty)}</b><small class="hide-s">{t('cv.desc.' + ty)}</small></span></button>
-      {/each}
-      <p class="small muted hide-s" style="margin:6px 2px 0">{t('cv.dragHint')}</p>
-    </div>
-    <div class="stage">
-      {#if def.steps.length < 2}<p class="hint small muted">{t('cv.hint')}</p>{/if}
-      {#if ghost}{@const G = icons[ghost.type]}<div class="ghost {ghost.type}" class:ok={ghost.over} style="left:{ghost.x}px;top:{ghost.y}px"><G size={16} /> {t('b.step.' + ghost.type)}</div>{/if}
-      <ProcessCanvas bind:this={canvas} bind:steps={def.steps} {sel} {edge} onselect={(id) => { sel = id; if (id) settings = false; }} onedge={(e) => { edge = e; if (e) settings = false; }} fieldLabel={label} />
-    </div>
-
-    <aside class="panel" class:open={showPanel}>
-      <div class="phead"><button class="icon-btn" onclick={closePanel} aria-label={t('close')}><X size={18} /></button></div>
+{#snippet panelBody()}
       {#if step}
         <div class="pbody">
           <div class="row"><h3 class="spacer">{t('b.step.' + step.type)}</h3>
@@ -360,16 +315,82 @@
           {#if def.status === 'active'}<button class="btn ghost sm" onclick={archive}><Archive size={15} />{t('b.archive')}</button>{/if}
         </div>
       {/if}
+{/snippet}
+
+{#snippet formBox(id: number | null, setId: (id: number | null) => void, title: string, name: string)}
+  {@const f = forms.find(x => x.id === id)}
+  <div class="field"><span class="label">{title}</span>
+    {#if f && f.owner_process}
+      <div class="row small" style="--gap:8px"><b>{t('fm.fields', { n: (f.fields || []).filter((x: any) => !isLayout(x)).length })}</b><span class="spacer"></span>
+        <button class="btn sm" onclick={() => (editForm = editForm === f.id ? null : f.id)}>{editForm === f.id ? t('fm.close') : t('fm.edit')}</button>
+        <button class="btn ghost sm" onclick={() => forget(setId)}>{t('fm.remove')}</button></div>
+    {:else if f}
+      <div class="row small" style="--gap:8px"><span>{f.name}</span><span class="muted">· {t('fm.shared')}</span><span class="spacer"></span>
+        <button class="btn sm" onclick={() => makeForm(setId, name, f.id)}>{t('fm.copy')}</button><button class="btn ghost sm" onclick={() => forget(setId)}>{t('fm.remove')}</button></div>
+    {:else}
+      <div class="row small" style="--gap:8px"><button class="btn sm" onclick={() => makeForm(setId, name)}><Plus size={13} />{t('fm.make')}</button>
+        {#if stepForms.length}<select class="input slim" onchange={(e) => { const v = Number(e.currentTarget.value); if (v) setId(v); }}><option value="">{t('fm.existing')}</option>{#each stepForms as x}<option value={x.id}>{x.name}</option>{/each}</select>{/if}</div>
+    {/if}
+  </div>
+{/snippet}
+
+<svelte:window onkeydown={keys} />
+
+{#if !def}<div class="full"><div class="skeleton" style="height:320px;margin:24px"></div></div>
+{:else}
+<div class="full">
+  <header class="bar">
+    <a class="icon-btn" href="#/handbook" aria-label={t('cv.back')} title={t('br.title')}><ArrowLeft size={18} /></a>
+    <input class="title-input" bind:value={def.name} placeholder={t('cv.newName')} aria-label={t('b.name')} />
+    <span class="hide-s"><span class="meta"><KindBadge kind="class" /><Status kind="def" status={def.status} /><span class="muted tnum">v{def.version}</span>{#if dirty || (def.dirty && def.version)}<span class="badge warn">{t('b.changed')}</span>{/if}</span></span>
+    <span class="spacer"></span>
+    <div class="probwrap">
+      <button class="btn ghost sm" class:warnb={problems.length} onclick={() => (probOpen = !probOpen)}>{#if problems.length}<CircleAlert size={15} />{problems.length}<span class="hide-s"> {t('cv.problems')}</span>{:else}<CircleCheck size={15} /><span class="hide-s"> {t('b.ready')}</span>{/if}</button>
+      {#if probOpen && problems.length}<div class="pop"><ul>{#each problems as p}<li>{p}</li>{/each}</ul></div>{/if}
+    </div>
+    <button class="icon-btn" onclick={() => { sel = null; edge = null; settings = !settings; }} aria-label={t('cv.settings')} title={t('cv.settings')}><Settings size={18} /></button>
+    <button class="btn sm" onclick={save} disabled={saving}><Save size={15} /><span class="hide-s">{t('b.save')}</span></button>
+    <button class="btn primary sm" onclick={() => { note = ''; publishOpen = true; }} disabled={saving || isNew || problems.length > 0} title={isNew ? t('cv.saveFirst') : ''}><Rocket size={15} /><span class="hide-s">{t('b.publish')}</span></button>
+  </header>
+
+  {#if editing}
+  <div class="work fm">
+    <FieldsEditor fill bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} idleLabel={step ? t('b.step.' + step.type) : t('cv.settings')}>
+      {#snippet head()}
+        <div class="mini">
+          <div class="minibar"><span class="eyebrow">{t('fm.inFlow')}</span><b class="spacer">{editForm === def.startForm ? t('fm.ofStart') : t('fm.of', { n: step?.name || '' })}</b>
+            <button class="btn sm" onclick={() => (editForm = null)}><ArrowLeft size={14} />{t('fm.toFlow')}</button></div>
+          <div class="minican"><ProcessCanvas bind:steps={def.steps} {sel} edge={null} onselect={(id) => { if (id) pick(id); }} onedge={(e) => { if (e) { editForm = null; edge = e; sel = null; } }} fieldLabel={label} /></div>
+        </div>
+      {/snippet}
+      {#snippet idle()}<div class="idle">{@render panelBody()}</div>{/snippet}
+    </FieldsEditor>
+  </div>
+  {:else}
+  <div class="work">
+    <div class="rail" role="toolbar" aria-label={t('cv.add')}>
+      <span class="eyebrow hide-s">{t('cv.blocks')}</span>
+      {#each ['task', 'approval', 'automation', 'register', 'end'] as ty}
+        {@const Icon = icons[ty as StepType]}
+        <button class="tile {ty}" onpointerdown={(e) => palDown(e, ty as StepType)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addStep(ty as StepType); } }} title={t('cv.dragHint')}>
+          <span class="ti"><Icon size={18} /></span><span class="tt"><b>{t('b.step.' + ty)}</b><small class="hide-s">{t('cv.desc.' + ty)}</small></span></button>
+      {/each}
+      <p class="small muted hide-s" style="margin:6px 2px 0">{t('cv.dragHint')}</p>
+    </div>
+    <div class="stage">
+      {#if def.steps.length < 2}<p class="hint small muted">{t('cv.hint')}</p>{/if}
+      {#if ghost}{@const G = icons[ghost.type]}<div class="dragghost {ghost.type}" class:ok={ghost.over} style="left:{ghost.x}px;top:{ghost.y}px"><G size={16} /> {t('b.step.' + ghost.type)}</div>{/if}
+      <ProcessCanvas bind:this={canvas} bind:steps={def.steps} {sel} {edge} onselect={pick} onedge={(e) => { edge = e; if (e) settings = false; }} fieldLabel={label} />
+    </div>
+
+    <aside class="panel" class:open={showPanel}>
+      <div class="phead"><button class="icon-btn" onclick={closePanel} aria-label={t('close')}><X size={18} /></button></div>
+      {@render panelBody()}
     </aside>
   </div>
+  {/if}
 </div>
 
-{#if editing}
-  <div class="formlayer">
-    <header><h2 class="spacer">{editForm === def.startForm ? t('fm.ofStart') : t('fm.of', { n: def.steps.find((s: Step) => s.formId === editForm)?.name || '' })}</h2><button class="btn primary sm" onclick={() => (editForm = null)}>{t('fm.done')}</button></header>
-    <div class="fbody"><FieldsEditor bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} /></div>
-  </div>
-{/if}
 
 <Dialog bind:open={askOpen} title={t('cv.firstSave')}>
   <form class="stack" onsubmit={firstSave}>
@@ -388,9 +409,11 @@
 {/if}
 
 <style>
-  .formlayer { position: fixed; inset: 0; z-index: 70; background: var(--bg); display: flex; flex-direction: column; }
-  .formlayer header { display: flex; align-items: center; gap: 12px; padding: max(10px, env(safe-area-inset-top)) 18px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
-  .formlayer h2 { margin: 0; font-size: 1.05rem; } .fbody { flex: 1; overflow: auto; padding: 18px; }
+  .work.fm { display: block; overflow: hidden; }
+  .mini { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); display: flex; flex-direction: column; overflow: hidden; flex: none; }
+  .minibar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .minican { height: 230px; display: flex; flex-direction: column; }
+  .idle :global(.pbody) { padding: 4px 0 0; }
   .full { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: flex; flex-direction: column; }
   .bar { display: flex; align-items: center; gap: 10px; padding: max(8px, env(safe-area-inset-top)) 14px 8px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
   .title-input { font: 650 1.1rem/1.2 var(--font); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 4px; padding: 4px 8px; min-width: 0; width: min(380px, 40vw); }
@@ -405,8 +428,8 @@
   .tile { display: flex; align-items: center; gap: 10px; text-align: left; padding: 9px 10px; background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 6px; cursor: grab; touch-action: none; user-select: none; font: inherit; color: var(--ink); }
   .tile:hover { border-color: var(--accent); } .tile.task { border-left-color: var(--accent); } .tile.approval { border-left-color: var(--warn); } .tile.automation { border-left-color: var(--info); } .tile.register { border-left-color: var(--ok); } .tile.end { border-left-color: var(--ink); }
   .ti { color: var(--ink-2); display: grid; flex: none; } .tt { display: flex; flex-direction: column; min-width: 0; } .tt b { font-weight: 620; font-size: 13.5px; } .tt small { color: var(--muted); font-size: 11.5px; line-height: 1.3; }
-  .ghost { position: fixed; z-index: 90; transform: translate(-50%, -50%); pointer-events: none; padding: 8px 14px; background: var(--surface); border: 2px dashed var(--muted); border-radius: 6px; font-weight: 600; font-size: 13px; display: flex; gap: 8px; align-items: center; opacity: .92; }
-  .ghost.ok { border-color: var(--accent); }
+  .dragghost { position: fixed; z-index: 90; transform: translate(-50%, -50%); pointer-events: none; padding: 8px 14px; background: var(--surface); border: 2px dashed var(--muted); border-radius: 6px; font-weight: 600; font-size: 13px; display: flex; gap: 8px; align-items: center; opacity: .92; }
+  .dragghost.ok { border-color: var(--accent); }
   .palette { position: absolute; z-index: 4; top: 12px; left: 12px; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-lg); max-width: calc(100% - 24px); }
   .hint { position: absolute; z-index: 3; top: 64px; left: 14px; max-width: 360px; margin: 0; }
   .panel { width: 380px; flex: none; background: var(--surface); border-left: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; }
@@ -418,6 +441,7 @@
   .setrow { display: grid; grid-template-columns: 1fr auto 1.4fr auto; gap: 6px; align-items: center; }
   .dp td { padding: 4px 6px; font-size: 12.5px; }
   @media (max-width: 760px) {
+    .work.fm { overflow-y: auto; }
     .work { flex-direction: column; }
     .rail { width: auto; flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
     .tile { flex: none; padding: 7px 10px; }
