@@ -10,6 +10,15 @@ Voor wie: medewerkers van het mkb zonder techniek (Gretha van inkoop), vaak op e
 
 Principes die altijd gelden: processen meten, nooit mensen. Eén keer invoeren. Het formulier is de stap, geen losse beheerformulieren. Geen chat. Alles binnen Cloudflare. Eenvoudig boven veel.
 
+## Besluiten (19 december 2026)
+
+- **Open source waar het kan.** We bouwen geen losse wielen opnieuw; elke bibliotheek moet een permissieve licentie hebben (MIT, BSD, Apache) en moet in de browser draaien.
+- **Formulieren bouw je met slepen,** zoals in Google Sites: je voegt een element toe aan een pagina en schuift het op zijn plaats.
+- **Sjablonen:** formulieren kunnen sjabloon zijn, en later maken we automatisch documenten uit de ingevulde gegevens.
+- **Eén database.** De key-user bepaalt wie ziet en bewerkt, per afdeling of functie. Afdeling en functie zijn eigenschappen van de medewerker.
+- **Een start van een procedure is een run.** Elke procedure heeft zo een tabel met een rij per run, met een zoekbalk boven elke kolom. Het woord "zaak" wordt "run".
+- **Voorbeelden zijn echt:** meerdere stappen, logica en formulieren die de juiste informatie in het juiste formaat op de juiste plek brengen. Geen "taak, einde".
+
 ## 1. Procedures bouwen (blokschema)
 
 | # | Eis | Status |
@@ -22,6 +31,7 @@ Principes die altijd gelden: processen meten, nooit mensen. Eén keer invoeren. 
 | P6 | Een procedure controleert zichzelf voor publicatie (blok zonder vervolg, ontbrekend veld, onbekende variabele) | ✓ |
 | P7 | Gepubliceerde versies zijn onveranderlijk; een lopende zaak blijft zijn eigen versie volgen | ✓ |
 | P8 | Een procedure uitvoeren: starten, taken in "mijn werk", afhandelen, doorsturen volgens de pijlen, afronden | ✓ |
+| P12 | Elke procedure heeft een tabel van runs: een rij per run, een kolom per belangrijke variabele, met een zoekbalk boven elke kolom en sorteren | ◐ (lijst van zaken per proces, nog zonder filter per kolom) |
 | P9 | Variabelen: alles wat een formulier invult is een variabele die later in pijlen, formulieren en acties bruikbaar is; een overzicht toont ze | ✓ |
 | P10 | Een procedure proefdraaien met testgegevens, met zichtbaar welk pad het nam | ○ |
 | P11 | Ongedaan maken in de tekening | ○ |
@@ -46,7 +56,9 @@ Het formulier is het blok: er is geen aparte formulierbouwer. De editor lijkt op
 
 | # | Eis | Status |
 |---|---|---|
-| F1 | Je bouwt het formulier visueel: elementen toevoegen, slepen, verplaatsen, een voorbeeld zien | ◐ (een lijst van velden met voorbeeld, nog niet echt WYSIWYG) |
+| F1 | Je bouwt het formulier visueel met slepen: elementen toevoegen vanuit een lijst, op een plek laten vallen, verplaatsen, rijen en kolommen, een voorbeeld zien. Het voelt als Google Sites | ◐ (een lijst van velden met voorbeeld) |
+| F12 | Een formulier is als sjabloon te bewaren en opnieuw te gebruiken | ○ |
+| F13 | Uit de ingevulde gegevens een document maken (Word of pdf) volgens een sjabloon, automatisch als actie in een procedure | ○ later |
 | F2 | Invoer: tekst, lange tekst, getal, bedrag, datum, tijd, keuzelijst, keuzerondjes, vinkjes, ja/nee, e-mail, telefoon, link, bestand, afbeelding, handtekening, scan | ◐ (tekst, lange tekst, getal, datum, keuze, meerkeuze, ja/nee, persoon, verwijzing, scan, berekening) |
 | F3 | Opmaak: kopjes, uitleg, scheidingslijnen, kolommen naast elkaar | ◐ (kopje, halve breedte) |
 | F4 | Zichtbaarheid: een element toont alleen als een voorwaarde klopt | ✓ |
@@ -66,7 +78,7 @@ Het formulier is het blok: er is geen aparte formulierbouwer. De editor lijkt op
 | M2 | Bestanden zijn te gebruiken: in een formulier tonen, als bijlage aan een zaak of een item hangen, in een actie gebruiken | ○ |
 | M3 | Bestanden die een invuller uploadt, komen automatisch in de zaak en zijn te vinden in de map | ◐ (upload bestaat niet als veldtype) |
 | M4 | Zoeken op naam; een voorbeeld voor afbeeldingen en pdf | ○ |
-| M5 | Rechten per map via rollen, net als bij registers | ○ |
+| M5 | Eén gedeelde mappenstructuur voor het bedrijf; rechten per map voor lezen en bewerken, per afdeling, functie of persoon | ○ |
 
 ## 5. Eigen registers (datastructuren)
 
@@ -80,7 +92,8 @@ Een register is een lijst waarin je zelf de structuur bepaalt: begrippen (een wo
 | R4 | Een veld kan naar meerdere items verwijzen | ○ |
 | R5 | Items toevoegen, bewerken, zoeken, sorteren; elke wijziging in de historie met wie en wanneer | ✓ |
 | R6 | Een register aan een afdeling hangen en per rol lezen, toevoegen of aanpassen toestaan | ✓ |
-| R7 | Begin vanuit een voorbeeld (woordenboek, apparatenlijst) | ○ |
+| R7 | Voorbeeldregisters meeleveren (woordenboek, machines, leveranciers) die je kunt aanpassen | ○ |
+| R10 | Voorbeeldprocedures meeleveren met meerdere stappen, logica en formulieren, die laten zien hoe informatie in het juiste formaat bij de juiste afdeling komt | ◐ (Machine-inspectie) |
 | R8 | Items als tabel in een formulier tonen of bewerken | ○ |
 | R9 | Importeren en exporteren (CSV) | ○ |
 
@@ -90,6 +103,7 @@ Een register is een lijst waarin je zelf de structuur bepaalt: begrippen (een wo
 |---|---|---|
 | W1 | Een afdelingsboom met personen en rollen; de procedure kiest hieruit bij wie een taak terechtkomt | ✓ |
 | W2 | De key-user bouwt voor zijn eigen afdeling; een beheerder wijst dat toe | ✓ |
+| W5 | Alle rechten (zien, bewerken, bouwen) volgen uit eigenschappen van de medewerker: afdeling, functie, rol. De key-user stelt ze in per register, map en procedure | ◐ (rollen en afdeling voor registers en bouwen; functie en mappen nog niet) |
 | W3 | Login en gescheiden bedrijven | ✓ |
 | W4 | Een logboek van elke wijziging, dat niet te vervalsen is | ✓ |
 
@@ -108,9 +122,14 @@ Herhaalblok, subprocessen, wachtblok en planning. Starten op een planning of geb
 3. **Registers afmaken** (R2, R4, R7, R8) en de actieblokken aanvullen (B6).
 4. **Proefdraaien en ongedaan maken** (P10, P11).
 
-## 10. Vragen
+## 10. Gekozen bibliotheken (voorstel)
 
-1. Moet een formulier ook **vrije opmaak** kennen (tekst met een afbeelding ernaast, kolommen), of volstaat een nette indeling in rijen met een of twee velden naast elkaar?
-2. **Bestanden:** hebben alle bedrijven één gedeelde mappenstructuur, of krijgt elke afdeling zijn eigen map met eigen rechten?
-3. Mag een invuller **eigen bestanden** uploaden die in de map blijven staan, of horen die alleen bij de zaak?
-4. Wil je het **woordenboek** (begrippen) als vast voorbeeldregister meegeleverd, of begint elk bedrijf leeg?
+| Taak | Voorstel | Licentie | Opmerking |
+|---|---|---|---|
+| Blokschema | Eigen canvas (staat er al); eventueel later @xyflow/svelte voor zoomen en minikaart | MIT | Niet nodig om nu te wisselen |
+| Formulier slepen | SortableJS of svelte-dnd-action, met eigen elementen en indeling erboven | MIT | Een kant-en-klare Svelte formulierbouwer is niet gevonden die past (de gevonden zijn GPL of onduidelijk); GrapesJS (BSD) is een webpaginabouwer, te zwaar en niet gekoppeld aan gegevens |
+| Opgemaakte tekst in een formulier | Tiptap | MIT | Voor uitlegblokken met opmaak |
+| Tabel met filter per kolom | Eigen tabel (sorteren staat er al), voor grote lijsten later TanStack Virtual | MIT | Een zwaar raster zoals AG Grid is niet nodig |
+| Documenten maken | docx of docxtemplater voor Word, pdf-lib of pdfmake voor pdf | MIT | In de browser; omzetten van Word naar pdf op de server is lastig binnen Cloudflare, dus kiezen we bij die stap |
+
+Elke bibliotheek controleer ik op licentie en onderhoud voor ik hem toevoeg.
