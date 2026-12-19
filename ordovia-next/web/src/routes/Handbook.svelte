@@ -22,7 +22,11 @@
   const canBuild = $derived(!!(session.user?.admin || session.user?.builder));
 
   let creating = $state(false), name = $state(''), unit = $state<number | null>(null), unitList = $state<UnitRow[]>([]);
+  api.get<UnitRow[]>('/units').then(u => (unitList = u));
   const unitOptions = $derived(ordered(unitList.filter(u => u.kind === 'department')));
+  /** A new process opens its editor at once; name and place are asked at the first save (place starts at the department you were looking at). */
+  const newOne = () => { if (kind === 'process') go('/build/processes/new' + (folderUnit() ? '?unit=' + folderUnit() : '')); else openCreate(); };
+  const folderUnit = () => (folder ? unitList.find(u => u.kind === 'department' && u.path === folder)?.id : '') ?? '';
   const openCreate = () => { name = ''; unit = null; creating = true; api.get<UnitRow[]>('/units').then(u => (unitList = u)); };
   async function create(e: SubmitEvent) {
     e.preventDefault();
@@ -38,7 +42,7 @@
     <h1>{kind === 'process' ? t('nav.processes') : t('nav.registers')}</h1>
     <p class="muted">{kind === 'process' ? t('ls.processLead') : t('ls.registerLead')}</p></div>
     {#if kind === 'process'}<a class="btn ghost sm" href="#/cases">{t('nav.cases')}</a>{/if}
-    {#if canBuild}<button class="btn primary sm" onclick={openCreate}><Plus size={15} />{kind === 'process' ? t('b.newProcess') : t('ls.newRegister')}</button>{/if}</div>
+    {#if canBuild}<button class="btn primary sm" onclick={newOne}><Plus size={15} />{kind === 'process' ? t('b.newProcess') : t('ls.newRegister')}</button>{/if}</div>
   <div class="row" style="--gap:10px">
     <input class="input" style="width:220px" type="search" placeholder={t('search')} bind:value={q} aria-label={t('search')} />
     {#if folders.length}<select class="input" style="width:auto" bind:value={folder} aria-label={t('ls.dept')}><option value="">{t('ls.allDepts')}</option>{#each folders as f}<option value={f}>{pad(f.split('/').length - 1)}{f.split('/').pop()}</option>{/each}</select>{/if}

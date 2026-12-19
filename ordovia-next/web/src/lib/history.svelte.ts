@@ -14,6 +14,8 @@ export function useHistory(read: () => string, restore: (s: string) => void) {
   });
   return {
     get can() { return can; },
+    /** Forget all steps, e.g. after loading a different document. */
+    reset() { past = []; future = []; current = read(); lastAt = 0; sync(); },
     undo() { const s = past.pop(); if (s === undefined) return; future.push(current); applying = true; lastAt = 0; restore(s); sync(); },
     redo() { const s = future.pop(); if (s === undefined) return; past.push(current); applying = true; lastAt = 0; restore(s); sync(); },
   };

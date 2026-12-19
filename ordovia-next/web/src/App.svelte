@@ -18,6 +18,7 @@
     // a process and a class are one page each, with tabs: overview / cases / design, and items / design
     ['/handbook/:id', () => import('./routes/ProcessPage.svelte')],
     ['/handbook/:id/cases', () => import('./routes/ProcessPage.svelte')],
+    ['/build/processes/new', () => import('./routes/ProcessEditor.svelte'), true],
     ['/build/processes/:id', () => import('./routes/ProcessPage.svelte'), true],
     ['/registers', () => import('./routes/Handbook.svelte')],
     ['/registers/:id', () => import('./routes/ClassPage.svelte')],

@@ -4,7 +4,9 @@
   import { isLayout, type Step, type StepType, type Assignee } from '$shared/model';
   import { processProblems, formProblems } from '$shared/logic';
   import { api, ApiError } from '../lib/api';
-  import { toast, rev } from '../lib/state.svelte';
+  import { toast, rev, go, route, session } from '../lib/state.svelte';
+  import { useHistory, typing } from '../lib/history.svelte';
+  import { ordered, pad, type UnitRow } from '../lib/units';
   import { t } from '../lib/i18n.svelte';
   import { describeCond } from '../lib/describe';
   import DefMeta from '../lib/ui/DefMeta.svelte';
@@ -35,10 +37,15 @@
     const widest = Math.max(...[...rows.values()].map(r => r.length));
     for (const [k, row] of rows) row.forEach((s, i) => { if (s.x == null || s.y == null) { s.x = 40 + Math.round(((widest - row.length) / 2 + i) * (W + 50)); s.y = 110 + k * ROW; } });
   }
+  /** A new process is only a local draft: nothing is stored until the first save, which asks for name and place. */
+  const isNew = $derived(!params.id || params.id === 'new');
+  const blank = () => ({ name: '', status: 'draft', version: 0, tags: [], purpose: '', scope: '', startForm: null, starters: [], unit: Number(route.query.get('unit')) || null,
+    steps: [{ id: 's1', type: 'task', name: t('b.step.first'), assignee: { kind: 'starter' }, next: 'end' }, { id: 'end', type: 'end', name: t('b.step.done'), outcome: t('b.step.done') }] });
   const load = async () => {
-    const [fs, d] = await Promise.all([api.get('/admin/forms'), api.get(`/admin/processes/${params.id}`)]);
-    forms = fs; def = d; def.steps ||= []; def.starters ||= []; normalize(def); sel = null; edge = null; await tick(); saved = snapshot();
+    const [fs, d] = await Promise.all([api.get('/admin/forms'), isNew ? Promise.resolve(blank()) : api.get(`/admin/processes/${params.id}`)]);
+    forms = fs; def = d; def.steps ||= []; def.starters ||= []; normalize(def); sel = null; edge = null; await tick(); saved = snapshot(); hist.reset();
   };
+  const hist = useHistory(() => JSON.stringify(def?.steps ?? []), s => { def.steps = JSON.parse(s); if (!def.steps.some((x: Step) => x.id === sel)) sel = null; edge = null; });
   load();
   api.get('/directory').then(d => (dir = d));
   /** the forms made inside this process, in use by its start or steps */
@@ -125,6 +132,7 @@
   const closePanel = () => { sel = null; edge = null; settings = false; };
 
   async function makeForm(setId: (id: number | null) => void, name: string, copyFrom?: number) {
+    if (isNew) { toast(t('cv.saveFirst')); void save(); return; }
     try {
       const r = await api.post('/admin/forms', { name, owner_process: Number(params.id), ...(copyFrom ? { copy_from: copyFrom } : {}) });
       const f = await api.get(`/admin/forms/${r.id}`); f.fields ||= []; forms = [...forms, f]; setId(r.id); editForm = r.id;
@@ -132,15 +140,46 @@
   }
   const forget = (setId: (id: number | null) => void) => { setId(null); editForm = null; };
 
+  let askOpen = $state(false), askName = $state(''), askUnit = $state<number | null>(null), unitList = $state<UnitRow[]>([]);
+  const unitOptions = $derived(ordered(unitList.filter(u => u.kind === 'department')));
+  const needsPlace = $derived(!session.user?.admin);
   async function save() {
+    if (isNew) { askName = def.name; askUnit = def.unit ?? null; askOpen = true; api.get<UnitRow[]>('/units').then(u => (unitList = u)); return; }
     saving = true;
     try { for (const f of ownedUsed()) await api.put(`/admin/forms/${f.id}`, f); await api.put(`/admin/processes/${params.id}`, def); saved = snapshot(); toast(t('b.saved')); }
     catch (e) { toast(t('err.' + (e as ApiError).code), 'danger'); } finally { saving = false; }
+  }
+  /** The first save of a new process: name and place are asked now, then it is stored and the editor moves to the stored one. */
+  async function firstSave(e: SubmitEvent) {
+    e.preventDefault(); saving = true;
+    try {
+      const r = await api.post('/admin/processes', { name: askName, unit: askUnit });
+      def.name = askName.trim(); def.unit = askUnit; await api.put(`/admin/processes/${r.id}`, def);
+      askOpen = false; rev.n++; toast(t('b.saved')); go('/build/processes/' + r.id);
+    } catch (x) { toast(x instanceof ApiError && x.code === 'invalid' ? t('err.required') : t('err.server'), 'danger'); } finally { saving = false; }
   }
   async function publish() {
     await save();
     try { const r = await api.post(`/admin/processes/${params.id}/publish`, { note }); toast(t('b.published', { v: r.version })); rev.n++; await load(); }
     catch (e) { toast((e as ApiError).problems?.[0] || t('err.server'), 'danger'); }
+  }
+  function duplicate() {
+    const src = step; if (!src) return;
+    const c: Step = { ...JSON.parse(JSON.stringify(src)), id: newId(), name: src.name + ' ' + t('fb.copy'), x: (src.x ?? 0) + 40, y: (src.y ?? 0) + 40 };
+    if (c.type !== 'end') { c.next = ''; c.routes = []; }
+    def.steps.push(c); sel = c.id; edge = null;
+  }
+  function keys(e: KeyboardEvent) {
+    if (!def || editForm != null || askOpen || publishOpen || e.defaultPrevented || typing(e)) return;
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    if (mod && k === 's') { e.preventDefault(); save(); return; }
+    if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? hist.redo() : hist.undo(); return; }
+    if (mod && k === 'y') { e.preventDefault(); hist.redo(); return; }
+    if (mod && k === 'd' && step) { e.preventDefault(); duplicate(); return; }
+    if (mod) return;
+    if ((k === 'delete' || k === 'backspace') && (step || edgeFrom)) { e.preventDefault(); step ? remove() : removeEdge(); return; }
+    if (k === 'escape') { closePanel(); return; }
+    if (step && k.startsWith('arrow')) { e.preventDefault(); const d = e.shiftKey ? 40 : 10; step.x = Math.max(0, (step.x ?? 0) + (k === 'arrowright' ? d : k === 'arrowleft' ? -d : 0)); step.y = Math.max(0, (step.y ?? 0) + (k === 'arrowdown' ? d : k === 'arrowup' ? -d : 0)); }
   }
   async function archive() { await api.post(`/admin/processes/${params.id}/archive`); rev.n++; await load(); }
 </script>
@@ -162,12 +201,14 @@
   </div>
 {/snippet}
 
+<svelte:window onkeydown={keys} />
+
 {#if !def}<div class="full"><div class="skeleton" style="height:320px;margin:24px"></div></div>
 {:else}
 <div class="full">
   <header class="bar">
     <a class="icon-btn" href="#/handbook" aria-label={t('cv.back')} title={t('br.title')}><ArrowLeft size={18} /></a>
-    <input class="title-input" bind:value={def.name} aria-label={t('b.name')} />
+    <input class="title-input" bind:value={def.name} placeholder={t('cv.newName')} aria-label={t('b.name')} />
     <span class="hide-s"><span class="meta"><KindBadge kind="class" /><Status kind="def" status={def.status} /><span class="muted tnum">v{def.version}</span>{#if dirty || (def.dirty && def.version)}<span class="badge warn">{t('b.changed')}</span>{/if}</span></span>
     <span class="spacer"></span>
     <div class="probwrap">
@@ -176,7 +217,7 @@
     </div>
     <button class="icon-btn" onclick={() => { sel = null; edge = null; settings = !settings; }} aria-label={t('cv.settings')} title={t('cv.settings')}><Settings size={18} /></button>
     <button class="btn sm" onclick={save} disabled={saving}><Save size={15} /><span class="hide-s">{t('b.save')}</span></button>
-    <button class="btn primary sm" onclick={() => { note = ''; publishOpen = true; }} disabled={saving || problems.length > 0}><Rocket size={15} /><span class="hide-s">{t('b.publish')}</span></button>
+    <button class="btn primary sm" onclick={() => { note = ''; publishOpen = true; }} disabled={saving || isNew || problems.length > 0} title={isNew ? t('cv.saveFirst') : ''}><Rocket size={15} /><span class="hide-s">{t('b.publish')}</span></button>
   </header>
 
   <div class="work">
@@ -310,6 +351,14 @@
     <div class="fbody"><FieldsEditor bind:fields={editing.fields} {dir} {registers} versioned={!!editing.version} extra={dataFields.filter(d => !editing.fields.some((x: any) => x.key === d.key))} /></div>
   </div>
 {/if}
+
+<Dialog bind:open={askOpen} title={t('cv.firstSave')}>
+  <form class="stack" onsubmit={firstSave}>
+    <label class="field"><span class="label">{t('b.name')}</span><input class="input" bind:value={askName} required autofocus /></label>
+    <label class="field"><span class="label">{t('cv.place')}</span><select class="input" bind:value={askUnit} required={needsPlace}><option value={null}>{t('unit.nopick')}</option>{#each unitOptions as u}<option value={u.id}>{pad(u.depth)}{u.name}</option>{/each}</select></label>
+    <div class="row"><button class="btn primary" disabled={saving}>{t('b.save')}</button></div>
+  </form>
+</Dialog>
 
 <Dialog bind:open={publishOpen} title={t('b.publish')}>
   <form class="stack" onsubmit={async (e) => { e.preventDefault(); await publish(); publishOpen = false; }}>
