@@ -122,10 +122,10 @@ De documentatie van ManualMaster laat zien hoe een kwaliteitssysteem hiermee omg
 
 | # | Eis | Status |
 |---|---|---|
-| V1 | Elk ontwerp (procedure, register, formulier, map) heeft metadata: **code** (uniek, bijvoorbeeld INK-012), naam, omschrijving, eigenaar (functie of persoon), afdeling, labels, herzieningsdatum | ◐ (naam, omschrijving, eigenaar, afdeling, labels, herzieningsdatum; code ontbreekt) |
-| V2 | Metadata is onderverdeeld in ontwerpniveau (geldt voor alle versies) en versieniveau (geldt voor één versie) | ○ |
+| V1 | Elk ontwerp (procedure, register, formulier, map) heeft metadata: **document-id** (blijft altijd hetzelfde), **code** (vrij vak, bijvoorbeeld INK-012), naam, omschrijving, eigenaar (functie of persoon), afdeling, labels, herzieningsdatum | ◐ (naam, omschrijving, eigenaar, afdeling, labels, herzieningsdatum; code en document-id zichtbaar ontbreken) |
+| V2 | Elke versie heeft een eigen **revisie-id** en een versienummer. Het document-id staat vast, de revisie-id verschilt per versie. Een run verwijst naar de revisie-id waarmee hij startte. Wat voor alle versies geldt (map, eigenaar, document-id) staat op ontwerpniveau, wat per versie verschilt (naam, velden, blokken, status, reden van wijziging) op versieniveau | ◐ (versienummer en versiegeschiedenis bestaan, id's nog niet zichtbaar of gescheiden) |
 | V3 | Elke versie heeft een status: concept, actief, historisch, vervallen | ◐ (concept, actief, gearchiveerd) |
-| V4 | Per ontwerp instelbaar of er een **controle** en een **goedkeuring** vóór activeren nodig is, met een rol of persoon die dat doet. Standaard uit | ○ |
+| V4 | Er is **geen ingebouwd goedkeuringsmechanisme**. Wil een bedrijf dat een procedure pas actief wordt na controle en goedkeuring, dan tekent het dat zelf als procedure. Daarvoor leveren we een voorbeeldprocedure mee. De publicatie kan aan een procedure worden gekoppeld (later) | ○ later |
 | V5 | Bij elke publicatie is een **reden van wijziging** verplicht | ◐ (notitie is mogelijk, niet verplicht) |
 | V6 | Het systeem toont welke versie de actieve is en of er een nieuwer concept is; werken aan een concept laat de actieve versie ongemoeid | ◐ |
 | V7 | Een geplande **ingangsdatum** voor een nieuwe versie | ○ |
@@ -133,12 +133,15 @@ De documentatie van ManualMaster laat zien hoe een kwaliteitssysteem hiermee omg
 | V9 | **Terugzetten** naar een eerdere versie als nieuw concept | ○ |
 | V10 | **Versies vergelijken**: wat is er veranderd in velden, blokken, pijlen | ○ |
 | V11 | Een lopende run blijft de versie volgen waarmee hij startte; bij een run toont het scherm welke versie dat is | ✓ |
-| V12 | Elke run krijgt een **kenmerk** (autonummer, bijvoorbeeld INSP-2026-0042) en is zo terug te vinden | ○ |
-| V13 | Een **bewaartermijn** per procedure voor de gegevens van runs: na een instelbare tijd worden ze geanonimiseerd of verwijderd | ○ |
+| V12 | Elke run krijgt een **kenmerk** (automatische nummering, bijvoorbeeld INSP-2026-0042) met een voorvoegsel dat de key-user per procedure kiest. Starttijd, eindtijd en wie startte zijn vaste gegevens van de run | ○ |
+| V13 | Alles wordt **bewaard**. Gegevens verwijderen gebeurt alleen bewust: een run of selectie van runs handmatig verwijderen, of met een zoekopdracht op de tabel. Dat komt in het logboek | ○ |
 | V14 | Logboek met vaste soorten gebeurtenissen, doorzoekbaar, met wie, wat, wanneer, oud en nieuw. Geen registratie van openen of lezen | ◐ |
 | V15 | Meldingen per persoon met een eigen frequentie (direct, dagelijks, wekelijks, nooit) | ○ |
 | V16 | Een stabiele, gedocumenteerde API en export, zodat de interne opslag mag veranderen | ○ |
-| V17 | Optionele **bevestiging van kennisname** per procedure, door de persoon zelf gezet en voor die persoon zichtbaar | ○ later |
+| V17 | ~~Bevestiging van kennisname~~ vervalt. Wie een run bekijkt ziet vanzelf of het loopt en waar het zit | ✗ vervalt |
+| V18 | Een **run** hoort onder zijn procedure. Het starten van een procedure maakt een run. De run is te openen tijdens het verloop of daarna om alle ingevulde gegevens te zien | ◐ (zaak bestaat, scherm laat gegevens zien) |
+| V19 | Een run toont het blokschema met wat **klaar** is, waar hij **nu** is en wat **nog komt**, zodat de gebruiker ziet of het loopt zonder iemand te volgen | ○ |
+| V20 | Elke procedure heeft een **tabel van haar runs**: een rij per run, kolommen voor kenmerk, status, starttijd, eindtijd, wie startte, huidig blok en de gekozen variabelen, met een zoekbalk boven elke kolom, sorteren en kolommen kiezen | ◐ (lijst zonder filter per kolom) |
 
 ## 6. Wie we zijn en wie mag wat (alleen wat de basis nodig heeft)
 
@@ -177,10 +180,10 @@ Herhaalblok, subprocessen, wachtblok en planning. Starten op een planning of geb
 
 Elke bibliotheek controleer ik op licentie en onderhoud voor ik hem toevoeg.
 
-## 11. Vragen over metadata en versiebeheer
+## 11. Besluiten over metadata en versiebeheer (19 december 2026)
 
-1. Hoeveel **controle en goedkeuring** wil je standaard? Een key-user die zelf publiceert is het eenvoudigst. Voor kwaliteitsbedrijven zijn controle en goedkeuring met een vier-ogenprincipe belangrijk. Ik stel voor het per procedure aan te laten zetten.
-2. Wil je een **code** per procedure en register (zoals INK-012) die de key-user zelf kiest, of automatisch laten uitdelen?
-3. Moet een **run** altijd een kenmerk (nummer) krijgen, ook bij eenvoudige procedures?
-4. Mag een bedrijf een **bewaartermijn** instellen waarna gegevens van runs automatisch verdwijnen, of blijft alles bewaard?
-5. Is **kennisname bevestigen** een eis voor de eerste klanten, of laten we dat nog even?
+1. **Geen standaard controle- en goedkeuringsmechanisme.** Dat volgt uit de procedure die de gebruiker zelf tekent.
+2. **Document-id en revisie-id** komen erin. De code is een vrij vak, de runs krijgen automatische nummering. Datum, wie en status zijn vaste metadata.
+3. **Een start geeft een run.** De run is tijdens en na afloop te openen. Per procedure is er een filterbare tabel van runs.
+4. **Alles blijft bewaard,** tenzij iemand het bewust verwijdert, handmatig of met een zoekopdracht.
+5. **Geen bevestiging van kennisname.** Een run laat zien of hij loopt en welke blokken volgen.
