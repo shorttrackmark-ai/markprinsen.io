@@ -97,6 +97,49 @@ Een register is een lijst waarin je zelf de structuur bepaalt: begrippen (een wo
 | R8 | Items als tabel in een formulier tonen of bewerken | ○ |
 | R9 | Importeren en exporteren (CSV) | ○ |
 
+## 5b. Metadata en versiebeheer (geleerd van ManualMaster)
+
+De documentatie van ManualMaster laat zien hoe een kwaliteitssysteem hiermee omgaat. We nemen het idee over, niet de zwaarte.
+
+**Wat ManualMaster doet en wij overnemen**
+- Het scheidt wat bij het **ontwerp** hoort (map, eigenaar: geldt voor alle versies) van wat bij de **versie** hoort (code, titel, status: geldt voor één versie). Een wijziging op ontwerpniveau werkt op alle versies, een wijziging op versieniveau alleen op die ene.
+- Elke versie heeft een **status** in een levenscyclus: nieuw, controle, goedkeuring, activeren, actief, herziening, historisch, vervallen. Elke overgang komt met wie en wanneer in een logboek.
+- Het houdt bij welke versie de **nieuwste** is en welke de **actieve**. Die zijn niet altijd dezelfde: je kunt aan een nieuwe versie werken terwijl de oude nog loopt.
+- Een **herzieningsdatum** met een herinnering, een geplande **ingangsdatum**, en het markeren om te laten **vervallen**.
+- Een **reden van wijziging** bij elke versie, en terugzetten naar een eerdere versie.
+- Organisatie-eenheden zijn **persoon, functie, groep en afdeling** in één boom met meerdere bovenliggende. Dat is precies wat wij hebben gekozen.
+- Webformulieren leggen vast: opgeslagen, aangemaakt, doorgestuurd, afgerond, verzonden. De werkstroom kent start, invullen en stop, en een regel kiest de uitvoerder (persoon, functie, groep, afdeling, werkstroom of een berekening) met vergelijkingen als gelijk aan, groter, kleiner, ongelijk en bevat. Dat komt overeen met ons blokschema.
+- Veldtypes die wij nog niet hebben: **autonummer**, **handtekening**, **kiezer van persoon, functie, groep of afdeling**, **schuifregelaar**, **schakelaar**, **waardering**, **uitlegblok met opmaak**, **pagina-einde**, **tijdklok**, **meerkeuze uit een register**.
+- Een **bewaartermijn** per formulier voor de gegevens van ingevulde formulieren.
+- **Meldingen** met een instelbare frequentie per persoon (dagelijks, wekelijks, maandelijks, nooit).
+- Een **logboek** met vaste soorten gebeurtenissen (inloggen, aanmaken, wijzigen, verwijderen, importeren, rol gewijzigd, API aangeroepen).
+- Een waarschuwing dat de interne database kan veranderen. Dat leert ons: bied een **stabiele API en export** aan en laat klanten daar op bouwen, niet op de database.
+
+**Wat we bewust anders doen**
+- Geen meer dan honderd losse rechten. Een rol bundelt ongeveer tien rechten (bouwen, goedkeuren, starten, beheren, enzovoort).
+- Geen logboek van wie wat opent of leest. ManualMaster legt dat vast. Dat past niet bij onze afspraak dat we processen meten en geen mensen volgen. Alleen handelingen die iets veranderen komen in het logboek.
+- Gelezen-en-begrepen per persoon is voor kwaliteitssystemen (ISO) gebruikelijk, maar het is persoonlijke registratie. Alleen als aanvink-bevestiging die de persoon zelf zet, per procedure aan te zetten, en zichtbaar voor die persoon zelf.
+
+| # | Eis | Status |
+|---|---|---|
+| V1 | Elk ontwerp (procedure, register, formulier, map) heeft metadata: **code** (uniek, bijvoorbeeld INK-012), naam, omschrijving, eigenaar (functie of persoon), afdeling, labels, herzieningsdatum | ◐ (naam, omschrijving, eigenaar, afdeling, labels, herzieningsdatum; code ontbreekt) |
+| V2 | Metadata is onderverdeeld in ontwerpniveau (geldt voor alle versies) en versieniveau (geldt voor één versie) | ○ |
+| V3 | Elke versie heeft een status: concept, actief, historisch, vervallen | ◐ (concept, actief, gearchiveerd) |
+| V4 | Per ontwerp instelbaar of er een **controle** en een **goedkeuring** vóór activeren nodig is, met een rol of persoon die dat doet. Standaard uit | ○ |
+| V5 | Bij elke publicatie is een **reden van wijziging** verplicht | ◐ (notitie is mogelijk, niet verplicht) |
+| V6 | Het systeem toont welke versie de actieve is en of er een nieuwer concept is; werken aan een concept laat de actieve versie ongemoeid | ◐ |
+| V7 | Een geplande **ingangsdatum** voor een nieuwe versie | ○ |
+| V8 | Een **herzieningsdatum** met een melding naar de eigenaar | ◐ (datum, geen melding) |
+| V9 | **Terugzetten** naar een eerdere versie als nieuw concept | ○ |
+| V10 | **Versies vergelijken**: wat is er veranderd in velden, blokken, pijlen | ○ |
+| V11 | Een lopende run blijft de versie volgen waarmee hij startte; bij een run toont het scherm welke versie dat is | ✓ |
+| V12 | Elke run krijgt een **kenmerk** (autonummer, bijvoorbeeld INSP-2026-0042) en is zo terug te vinden | ○ |
+| V13 | Een **bewaartermijn** per procedure voor de gegevens van runs: na een instelbare tijd worden ze geanonimiseerd of verwijderd | ○ |
+| V14 | Logboek met vaste soorten gebeurtenissen, doorzoekbaar, met wie, wat, wanneer, oud en nieuw. Geen registratie van openen of lezen | ◐ |
+| V15 | Meldingen per persoon met een eigen frequentie (direct, dagelijks, wekelijks, nooit) | ○ |
+| V16 | Een stabiele, gedocumenteerde API en export, zodat de interne opslag mag veranderen | ○ |
+| V17 | Optionele **bevestiging van kennisname** per procedure, door de persoon zelf gezet en voor die persoon zichtbaar | ○ later |
+
 ## 6. Wie we zijn en wie mag wat (alleen wat de basis nodig heeft)
 
 | # | Eis | Status |
@@ -133,3 +176,11 @@ Herhaalblok, subprocessen, wachtblok en planning. Starten op een planning of geb
 | Documenten maken | docx of docxtemplater voor Word, pdf-lib of pdfmake voor pdf | MIT | In de browser; omzetten van Word naar pdf op de server is lastig binnen Cloudflare, dus kiezen we bij die stap |
 
 Elke bibliotheek controleer ik op licentie en onderhoud voor ik hem toevoeg.
+
+## 11. Vragen over metadata en versiebeheer
+
+1. Hoeveel **controle en goedkeuring** wil je standaard? Een key-user die zelf publiceert is het eenvoudigst. Voor kwaliteitsbedrijven zijn controle en goedkeuring met een vier-ogenprincipe belangrijk. Ik stel voor het per procedure aan te laten zetten.
+2. Wil je een **code** per procedure en register (zoals INK-012) die de key-user zelf kiest, of automatisch laten uitdelen?
+3. Moet een **run** altijd een kenmerk (nummer) krijgen, ook bij eenvoudige procedures?
+4. Mag een bedrijf een **bewaartermijn** instellen waarna gegevens van runs automatisch verdwijnen, of blijft alles bewaard?
+5. Is **kennisname bevestigen** een eis voor de eerste klanten, of laten we dat nog even?
