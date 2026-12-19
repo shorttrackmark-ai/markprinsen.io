@@ -18,6 +18,7 @@
 
 <div class="meta">
   <label class="field"><span class="label">{t('b.description')}</span><textarea class="input" rows="2" bind:value={def.description}></textarea></label>
+  {#if kind === 'process'}<label class="field"><span class="label">{t('b.code')}</span><input class="input" maxlength="16" bind:value={def.code} placeholder="INK" /><span class="help">{t('b.codeHelp')}</span></label>{/if}
   <label class="field"><span class="label">{t('unit.pick')}</span><select class="input" bind:value={def.unit} onchange={pickUnit}><option value={null}>{t('unit.nopick')}</option>{#each unitOptions as u}<option value={u.id}>{pad(u.depth)}{u.name}</option>{/each}</select><span class="help">{t('unit.pickHelp')}</span></label>
   <div class="field"><span class="label">{t('f.tags')}</span>
     <div class="chips">{#each def.tags || [] as tg}<span class="chip on">{tg}<button type="button" aria-label="×" onclick={() => (def.tags = def.tags.filter((x: string) => x !== tg))}>×</button></span>{/each}</div>

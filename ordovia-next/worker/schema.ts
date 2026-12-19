@@ -80,4 +80,11 @@ export const MIGRATIONS: string[] = [
   CREATE TABLE files (id INTEGER PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, folder INTEGER, created_by INTEGER, created_at TEXT NOT NULL);
   CREATE TABLE file_chunks (file INTEGER NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (file, seq));
   `,
+  // 6: runs get their own number within the process (the reference is the process code + that number), and a process gets a free code
+  `
+  ALTER TABLE cases ADD COLUMN seq INTEGER;
+  ALTER TABLE processes ADD COLUMN code TEXT NOT NULL DEFAULT '';
+  UPDATE cases SET seq = (SELECT count(*) FROM cases c2 WHERE c2.process_id = cases.process_id AND c2.id <= cases.id);
+  CREATE INDEX ix_cases_process ON cases(process_id, seq);
+  `,
 ];

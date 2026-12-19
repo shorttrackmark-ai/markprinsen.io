@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { Sql, HttpError, json, now, parse, hashPassword, verifyPassword, randomToken, tokenHash, readCookie, COOKIE_SESSION, validEmail } from './util';
 import { MIGRATIONS } from './schema';
 import { eventHash, GENESIS, verifyChain, type AuditEvent } from '../shared/audit';
-import { finalize, formProblems, processProblems, enter, proceed, type CaseState, type Lookup } from '../shared/logic';
+import { runRef, finalize, formProblems, processProblems, enter, proceed, type CaseState, type Lookup } from '../shared/logic';
 import { KEY_RE, isLayout, isFile, type Assignee, type Field, type FormBody, type ProcessBody, type Step, type Person } from '../shared/model';
 import type { MsIdentity } from './msauth';
 import { seedDemo } from './seed';
@@ -346,7 +346,7 @@ export class TenantDO extends DurableObject {
     const starter = this.meOf(me.id)!;
     data.starter = { id: me.id, name: me.name, department: starter.department };
     const title = `${pr.name} – ${me.name}`;
-    const caseId = this.sql.insert('INSERT INTO cases(process_id, version, title, data, starter, created_at) VALUES (?,?,?,?,?,?)', processId, p.version, title, JSON.stringify(data), me.id, now());
+    const caseId = this.sql.insert('INSERT INTO cases(process_id, version, title, data, starter, created_at, seq) VALUES (?,?,?,?,?,?,(SELECT coalesce(max(seq), 0) + 1 FROM cases WHERE process_id = ?))', processId, p.version, title, JSON.stringify(data), me.id, now(), processId);
     if (p.startForm) this.sql.run('INSERT INTO records(form_id, version, data, case_id, created_by, created_at) VALUES (?,?,?,?,?,?)', p.startForm, this.sql.value('SELECT version FROM forms WHERE id = ?', p.startForm), JSON.stringify(data), caseId, me.id, now());
     this.audit(me, 'case.started', `case:${caseId}`, { process: pr.name, version: p.version, data });
     const st: CaseState = { data, status: 'open', outcome: null, current: null };
@@ -509,20 +509,25 @@ export class TenantDO extends DurableObject {
     R('GET', '/cases', (c) => {
       const scope = c.url.searchParams.get('scope') || 'mine';
       const status = c.url.searchParams.get('status');
-      const rows = this.sql.all<Row>(`SELECT c.id, c.title, c.status, c.outcome, c.created_at, c.closed_at, c.starter, c.data, c.version, c.process_id, p.name AS process, p.folder AS folder, p.tags AS tags, pe.name AS starter_name
+      const rows = this.sql.all<Row>(`SELECT c.id, c.title, c.status, c.outcome, c.created_at, c.closed_at, c.starter, c.data, c.version, c.process_id, c.seq, p.code AS process_code, p.name AS process, p.folder AS folder, p.tags AS tags, pe.name AS starter_name
         FROM cases c JOIN processes p ON p.id = c.process_id JOIN people pe ON pe.id = c.starter ${status ? 'WHERE c.status = ?' : ''} ORDER BY c.id DESC LIMIT 500`, ...(status ? [status] : []));
       const me = c.me!;
       const visible = scope === 'all' && me.admin ? rows : rows.filter(r => this.canSeeCase(me, r));
-      return visible.map(({ data: _d, ...r }) => ({ ...r, tags: parse<string[]>(r.tags, []) }));
+      const names = new Map<string, Map<string, string>>(), stepName = (r: Row) => {
+        if (!r.current) return null; const k = `${r.process_id}/${r.version}`;
+        if (!names.has(k)) names.set(k, new Map((this.published<ProcessBody>('process', r.process_id as number, r.version as number)?.steps || []).map(s => [s.id, s.name])));
+        return names.get(k)!.get(r.current as string) ?? null;
+      };
+      return visible.map(({ data: _d, ...r }) => ({ ...r, ref: runRef(r.process_code as string, r.seq as number), current_name: r.status === 'open' ? stepName(r) : null, tags: parse<string[]>(r.tags, []) }));
     });
     R('GET', '/cases/:id', (c, p) => {
-      const cs = this.sql.one<Row>('SELECT c.*, p.name AS process, pe.name AS starter_name FROM cases c JOIN processes p ON p.id = c.process_id JOIN people pe ON pe.id = c.starter WHERE c.id = ?', Number(p.id));
+      const cs = this.sql.one<Row>('SELECT c.*, p.name AS process, p.code AS process_code, pe.name AS starter_name FROM cases c JOIN processes p ON p.id = c.process_id JOIN people pe ON pe.id = c.starter WHERE c.id = ?', Number(p.id));
       need(cs);
       if (!this.canSeeCase(c.me!, cs!)) throw new HttpError(403, 'not_yours');
       const proc = this.published<ProcessBody>('process', cs!.process_id as number, cs!.version as number)!;
       const tasks = this.sql.all<Row>('SELECT t.*, pe.name AS done_by_name FROM tasks t LEFT JOIN people pe ON pe.id = t.done_by WHERE case_id = ? ORDER BY id', cs!.id)
         .map(t => ({ ...t, assignee: this.assigneeLabel(parse(t.assignee, { kind: 'starter' }), lang()), data: parse(t.data, null), overdue: t.status === 'open' && !!t.due_at && (t.due_at as string) < now() }));
-      return { case: { ...cs, data: parse(cs!.data, {}) }, process: { steps: proc.steps.map(s => ({ id: s.id, name: s.name, type: s.type, routes: s.routes, next: s.next, outcome: s.outcome })) }, fields: this.caseFields(proc), tasks, history: this.caseHistory(cs!.id as number) };
+      return { case: { ...cs, ref: runRef(cs!.process_code as string, cs!.seq as number), data: parse(cs!.data, {}) }, process: { steps: proc.steps.map(s => ({ id: s.id, name: s.name, type: s.type, routes: s.routes, next: s.next, outcome: s.outcome })) }, fields: this.caseFields(proc), tasks, history: this.caseHistory(cs!.id as number) };
     });
 
     // ---------- the menu tree: processes and classes (registers) by folder. Admins also see what is not published yet.
@@ -637,11 +642,11 @@ export class TenantDO extends DurableObject {
       need(r);
       if (!this.mayUse(c.me!, r!.form_id as number, 'edit', r!.created_by === c.me!.id)) throw new HttpError(403, 'not_allowed');
       const f = this.published<FormBody>('form', r!.form_id as number)!;
-      const res = finalize(f, ((await c.body()).data || {}) as Row, {}, this.lookupFor(f));
+      const before = parse<Row>(r!.data, {});
+      const res = finalize(f, ((await c.body()).data || {}) as Row, {}, this.lookupFor(f), before);
       if (!res.ok) throw new HttpError(422, 'invalid', { errors: res.errors });
       const dup = this.scanTaken(f, r!.form_id as number, res.data, r!.id as number);
       if (Object.keys(dup).length) throw new HttpError(422, 'invalid', { errors: dup });
-      const before = parse<Row>(r!.data, {});
       const changed = Object.fromEntries(Object.keys(res.data).filter(k => JSON.stringify(before[k]) !== JSON.stringify(res.data[k])).map(k => [k, { from: before[k] ?? null, to: res.data[k] }]));
       this.sql.tx(() => {
         this.sql.run('UPDATE records SET data = ?, version = ?, updated_at = ? WHERE id = ?', JSON.stringify(res.data), f.version, now(), r!.id);
@@ -720,9 +725,9 @@ export class TenantDO extends DurableObject {
         const review = typeof b.review_at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.review_at) ? b.review_at : null;
         this.sql.tx(() => {
           if (def === 'form' && b.access) this.sql.run('UPDATE forms SET access = ? WHERE id = ?', JSON.stringify(core.parseAccess(b.access)), r!.id);
-          this.sql.run(`UPDATE ${table} SET unit = ?, name = ?, description = ?, owner = ?, department = ?, review_at = ?, folder = ?, tags = ?, ${def === 'form' ? 'kind = ?, ' : ''}draft = ?, updated_at = ? WHERE id = ?`, unit,
+          this.sql.run(`UPDATE ${table} SET unit = ?, name = ?, description = ?, owner = ?, department = ?, review_at = ?, folder = ?, tags = ?, ${def === 'process' ? 'code = ?, ' : ''}${def === 'form' ? 'kind = ?, ' : ''}draft = ?, updated_at = ? WHERE id = ?`, unit,
             String(b.name || r!.name).slice(0, 120), String(b.description || ''), b.owner ? Number(b.owner) : null, b.department || null, review, folder, JSON.stringify(tags),
-            ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now(), r!.id);
+            ...(def === 'process' ? [String(b.code || '').trim().slice(0, 16)] : []), ...(def === 'form' ? [b.kind === 'register' ? 'register' : 'step'] : []), JSON.stringify(draft), now(), r!.id);
         });
         return { ok: true, problems: this.problems(def, draft) };
       }, { build: true });

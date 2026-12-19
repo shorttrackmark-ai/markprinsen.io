@@ -132,3 +132,15 @@ describe('bringing existing data into the core', () => {
     expect(unitPath(db, forms[0].unit)).toBe('Operations/Onderhoud');
   });
 });
+
+describe('run numbers', () => {
+  it('count per process and carry on from the highest', async () => {
+    const db = open();
+    const { runRef } = await import('../shared/logic');
+    const ins = (p: number) => db.insert('INSERT INTO cases(process_id, version, title, data, starter, created_at, seq) VALUES (?,?,?,?,?,?,(SELECT coalesce(max(seq), 0) + 1 FROM cases WHERE process_id = ?))', p, 1, 't', '{}', 1, 'now', p);
+    ins(1); ins(1); ins(2); const c = ins(1);
+    expect(db.value<number>('SELECT seq FROM cases WHERE id = ?', c)).toBe(3);
+    expect(db.value<number>('SELECT seq FROM cases WHERE process_id = 2')).toBe(1);
+    expect(runRef('INK', 7)).toBe('INK-0007'); expect(runRef('', 7)).toBe('#0007');
+  });
+});

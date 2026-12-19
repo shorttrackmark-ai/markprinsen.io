@@ -21,7 +21,7 @@
   {:else}
     <div class="page-head"><div class="titles"><a class="crumb" href="#/cases">← {t('nav.cases')}</a><div class="row small" style="--gap:8px"><KindBadge kind="instance" /><span class="muted">{t('f.explainCases')}</span></div><h1>{d.case.title}</h1>
       <span class="small"><KindBadge kind="class" hint={false} /> <a href={'#/handbook/' + d.case.process_id}>{d.case.process}</a> <span class="muted tnum">v{d.case.version}</span></span>
-      <span class="muted">{t('case.started', { n: d.case.starter_name })} · {fmtDate(d.case.created_at, true)} · #{d.case.id}</span></div>
+      <span class="muted">{t('case.started', { n: d.case.starter_name })} · {fmtDate(d.case.created_at, true)} · <b class="tnum">{d.case.ref}</b></span></div>
       <Status status={d.case.status} outcome={d.case.outcome} /></div>
 
     <div class="layout">

@@ -33,6 +33,12 @@ describe('editable when', () => {
     expect(compute(form, { status: 'dicht' }).editable.reden).toBe(true);
     expect(compute(form, { status: 'open' }).editable.status).toBe(true);
   });
+  it('the server keeps the stored value of a field that is not editable', () => {
+    const r = finalize(form, { status: 'open', reden: 'gehackt' }, {}, none, { status: 'open', reden: 'oud' });
+    expect(r.data.reden).toBe('oud');
+    const ok = finalize(form, { status: 'dicht', reden: 'nieuw' }, {}, none, { status: 'open', reden: 'oud' });
+    expect(ok.data.reden).toBe('nieuw');
+  });
   it('a rule on an unknown field is a problem', () => {
     const bad: FormBody = { kind: 'step', fields: [{ key: 'a', label: 'A', type: 'text', editWhen: { clauses: [{ field: 'nope', op: 'eq', value: 1 }] } }] };
     expect(formProblems(bad).join(' ')).toMatch(/editable when/);

@@ -123,7 +123,21 @@ export function validate(form: FormBody, values: Ctx, visible: Record<string, bo
 }
 
 /** The server-side pipeline: coerce → resolve links → compute → validate → drop hidden values. */
-export function finalize(form: FormBody, input: Ctx, context: Ctx, lookup: (f: Field, id: number) => Lookup | null): Finalized {
+/** The reference of a run: the process code and the run's own number, e.g. INK-0007 (without a code: #0007). */
+export const runRef = (code: string | null | undefined, seq: number | null | undefined) => (code?.trim() ? code.trim() + '-' : '#') + String(seq ?? 0).padStart(4, '0');
+
+/** `before` is what is stored now: fields that are not editable (editWhen) keep that value, whatever the client sends. */
+export function finalize(form: FormBody, input: Ctx, context: Ctx, lookup: (f: Field, id: number) => Lookup | null, before?: Ctx): Finalized {
+  const res = finalizeOnce(form, input, context, lookup);
+  if (!before) return res;
+  const { editable } = compute(form, res.data, context);
+  const locked = form.fields.filter(f => !isLayout(f) && f.type !== 'calc' && !editable[f.key] && JSON.stringify(res.data[f.key] ?? null) !== JSON.stringify(before[f.key] ?? null));
+  if (!locked.length) return res;
+  const next: Ctx = { ...input };
+  for (const f of locked) next[f.key] = before[f.key] ?? null;
+  return finalizeOnce(form, next, context, lookup);
+}
+function finalizeOnce(form: FormBody, input: Ctx, context: Ctx, lookup: (f: Field, id: number) => Lookup | null): Finalized {
   const raw: Ctx = {}, errors: Record<string, string> = {}, linked: Ctx = {};
   for (const f of form.fields) {
     if (isLayout(f) || f.type === 'calc') continue;
